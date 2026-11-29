@@ -92,6 +92,7 @@ import {
   updateDocumentNonBlocking,
   deleteDocumentNonBlocking,
   addDocumentNonBlocking,
+  commitBatchNonBlocking,
 } from "@/firebase";
 import {
   collection,
@@ -101,6 +102,7 @@ import {
   where,
   getCountFromServer,
   orderBy,
+  writeBatch,
 } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn, getCurrencySymbol } from "@/lib/utils";
@@ -296,6 +298,10 @@ export default function MembershipsPage() {
 
   useEffect(() => {
     if (selectedTierObj && business) {
+      if (formData.isGift) {
+        setFormData((prev) => ({ ...prev, paidAmount: "0" }));
+        return;
+      }
       const mode = business.gstMode || "exclusive";
       const breakdown = calculateGST(
         selectedTierObj.minSpend || 0,
@@ -305,7 +311,7 @@ export default function MembershipsPage() {
       );
       setFormData((prev) => ({ ...prev, paidAmount: breakdown.lineTotal.toString() }));
     }
-  }, [selectedTierObj, business]);
+  }, [selectedTierObj, business, formData.isGift]);
 
   const currencySymbol = getCurrencySymbol(business?.currency || "INR");
 
@@ -335,7 +341,11 @@ export default function MembershipsPage() {
     const total = members.length;
     const active = members.filter((m) => m.status === "active").length;
     const highValue = members.filter((m) => (m.rewardPoints || 0) > 1000).length;
-    const totalRevenue = members.reduce((sum, m) => sum + (parseFloat(m.paidAmount) || 0), 0);
+    const totalRevenue = members.reduce((sum, m) => {
+      const isGift = Boolean(m.isGift) || String(m.registrationType || '').toLowerCase() === 'gifted';
+      if (isGift) return sum;
+      return sum + (parseFloat(m.paidAmount) || 0);
+    }, 0);
     const expiring = members.filter((m) => {
       if (!m.expiryDate) return false;
       const diff = new Date(m.expiryDate).getTime() - new Date().getTime();
@@ -344,6 +354,62 @@ export default function MembershipsPage() {
 
     return { total, active, highValue, expiring, totalRevenue };
   }, [members]);
+
+  const giftedMembersWithDues = useMemo(() => {
+    return (members || []).filter((m: any) => {
+      const isGift = Boolean(m.isGift) || String(m.registrationType || '').toLowerCase() === 'gifted' || String(m.type || '').toLowerCase() === 'gift';
+      if (!isGift) return false;
+      const cust = (customers || []).find((c: any) => c.id === m.customerId);
+      return cust && Number(cust.creditBalance || 0) > 0;
+    });
+  }, [members, customers]);
+
+  const [isClearingGiftDues, setIsClearingGiftDues] = useState(false);
+  const handleClearGiftMembersDues = async () => {
+    if (!businessId || !user?.uid || giftedMembersWithDues.length === 0) return;
+    setIsClearingGiftDues(true);
+    try {
+      let batch = writeBatch(firestore);
+      let ops = 0;
+      for (const m of giftedMembersWithDues) {
+        if (!m.customerId) continue;
+        const custRef = doc(firestore, "businesses", businessId, "customers", m.customerId);
+        batch.update(custRef, {
+          creditBalance: 0,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid,
+          lastSettlementNote: "Complimentary Gift Membership Waived (₹0 Due)",
+        });
+        const memRef = doc(firestore, "businesses", businessId, "memberships", m.id);
+        batch.update(memRef, {
+          paidAmount: 0,
+          updatedAt: serverTimestamp(),
+        });
+        ops += 2;
+        if (ops >= 300) {
+          await commitBatchNonBlocking(batch);
+          batch = writeBatch(firestore);
+          ops = 0;
+        }
+      }
+      if (ops > 0) {
+        await commitBatchNonBlocking(batch);
+      }
+      toast({
+        title: "Gift Dues Cleared",
+        description: `Successfully waived pending dues for ${giftedMembersWithDues.length} gifted member(s).`,
+      });
+    } catch (e: any) {
+      console.error(e);
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: e.message || "Failed to clear gifted dues.",
+      });
+    } finally {
+      setIsClearingGiftDues(false);
+    }
+  };
 
   const handleSendOtp = async () => {
     if (!formData.customerId || !businessId) {
@@ -460,12 +526,15 @@ export default function MembershipsPage() {
         (t: any) => t.name.toLowerCase() === formData.tier.toLowerCase()
       );
 
-      const memberId = `mem_${formData.customerId}`;
-      const regType = formData.isGift
+      const isGift = Boolean(formData.isGift);
+      const isDisc = Boolean(formData.isDiscount);
+      const regType = isGift
         ? "Gifted"
-        : formData.isDiscount
+        : isDisc
           ? "Discounted"
           : "Manual";
+
+      const finalPaidAmount = isGift ? 0 : (parseFloat(formData.paidAmount) || 0);
 
       const memberData = {
         ...formData,
@@ -474,6 +543,8 @@ export default function MembershipsPage() {
         customerName: customer?.name || "Member",
         status: "active",
         registrationType: regType,
+        isGift,
+        isDiscount: isDisc,
         startDate: new Date().toISOString(),
         walletBalance: parseFloat(formData.walletBalance) || 0,
         rewardPoints: parseInt(formData.rewardPoints) || 0,
@@ -484,11 +555,23 @@ export default function MembershipsPage() {
         cardNumber: finalCardNumber,
         cardIssuedAt: new Date().toISOString(),
         isVerified: true,
-        paidAmount: parseFloat(formData.paidAmount) || 0,
+        paidAmount: finalPaidAmount,
       };
 
       const docRef = doc(firestore, "businesses", businessId, "memberships", memberId);
       await setDocumentNonBlocking(docRef, memberData, { merge: true });
+
+      // Synchronize customer profile so loyalty tier is updated, and if gifted ensure creditBalance is 0
+      const customerRef = doc(firestore, "businesses", businessId, "customers", formData.customerId);
+      const custUpdate: Record<string, any> = {
+        loyaltyTier: formData.tier,
+        updatedAt: serverTimestamp(),
+      };
+      if (isGift) {
+        custUpdate.creditBalance = 0;
+        custUpdate.lastSettlementNote = "Complimentary Gift Membership Issued (₹0 Udhaar)";
+      }
+      await updateDocumentNonBlocking(customerRef, custUpdate);
 
       if (!formData.isGift && parseFloat(formData.paidAmount) > 0) {
         const cashbookRef = collection(firestore, "businesses", businessId, "cashbook");
@@ -661,15 +744,19 @@ export default function MembershipsPage() {
 
   const handleUpdateMember = () => {
     if (!businessId || !memberToEdit) return;
+    const isGift = Boolean(memberToEdit.isGift) || memberToEdit.registrationType === 'Gifted';
+    const isDisc = Boolean(memberToEdit.isDiscount) || memberToEdit.registrationType === 'Discounted';
     const docRef = doc(firestore, "businesses", businessId, "memberships", memberToEdit.id);
     updateDocumentNonBlocking(docRef, {
       tier: memberToEdit.tier || "Gold",
       type: memberToEdit.type || "Yearly",
-      registrationType: memberToEdit.registrationType || "Manual",
+      registrationType: isGift ? "Gifted" : isDisc ? "Discounted" : (memberToEdit.registrationType || "Manual"),
+      isGift,
+      isDiscount: isDisc,
       cardNumber: (memberToEdit.cardNumber || "").trim().toUpperCase(),
       walletBalance: parseFloat(memberToEdit.walletBalance) || 0,
       rewardPoints: parseInt(memberToEdit.rewardPoints) || 0,
-      paidAmount: parseFloat(memberToEdit.paidAmount) || 0,
+      paidAmount: isGift ? 0 : (parseFloat(memberToEdit.paidAmount) || 0),
       pointsMultiplier: parseFloat(memberToEdit.pointsMultiplier) || 1,
       cashbackPercent: parseFloat(memberToEdit.cashbackPercent) || 0,
       expiryDate: memberToEdit.expiryDate || "",
@@ -678,6 +765,16 @@ export default function MembershipsPage() {
       onboardedBy: memberToEdit.onboardedBy || "",
       updatedAt: serverTimestamp(),
     });
+
+    if (isGift && memberToEdit.customerId) {
+      const customerRef = doc(firestore, "businesses", businessId, "customers", memberToEdit.customerId);
+      updateDocumentNonBlocking(customerRef, {
+        creditBalance: 0,
+        updatedAt: serverTimestamp(),
+        lastSettlementNote: "Gifted Membership Waived (₹0 Udhaar)",
+      });
+    }
+
     setIsEditMemberOpen(false);
     toast({ title: "Membership Updated" });
   };
@@ -1094,16 +1191,21 @@ export default function MembershipsPage() {
                         <Input
                           id="paid-amount"
                           type="number"
-                          value={formData.paidAmount}
-                          readOnly={isAutoAmount}
+                          value={formData.isGift ? "0" : formData.paidAmount}
+                          readOnly={isAutoAmount || formData.isGift}
                           onChange={(e) =>
                             setFormData({ ...formData, paidAmount: e.target.value })
                           }
                           className={cn(
                             "h-10 rounded-xl font-mono font-bold tabular-nums",
-                            isAutoAmount && "bg-slate-50 text-slate-600"
+                            (isAutoAmount || formData.isGift) && "bg-slate-50 text-slate-600"
                           )}
                         />
+                        {formData.isGift && (
+                          <p className="text-[11px] text-emerald-700 font-medium">
+                            🎁 Complimentary Gift (Free · ₹0 Due)
+                          </p>
+                        )}
                       </div>
                     </div>
 
@@ -1158,7 +1260,14 @@ export default function MembershipsPage() {
                         <Switch
                           id="gift-switch"
                           checked={formData.isGift}
-                          onCheckedChange={(v) => setFormData({ ...formData, isGift: v })}
+                          onCheckedChange={(v) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              isGift: v,
+                              paidAmount: v ? "0" : prev.paidAmount,
+                              paymentMode: v ? "Free / Complimentary" : (prev.paymentMode === "Free / Complimentary" ? "Cash" : prev.paymentMode),
+                            }))
+                          }
                         />
                       </div>
                       <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200">
@@ -1302,6 +1411,37 @@ export default function MembershipsPage() {
           tone="dark"
         />
       </div>
+
+      {giftedMembersWithDues.length > 0 && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/90 border border-amber-200/90 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-left">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 text-amber-900">
+              <Gift className="h-4 w-4" />
+            </div>
+            <div>
+              <p className="font-bold text-amber-950 text-sm">
+                {giftedMembersWithDues.length} Gifted Member Account(s) have fees pending as Udhaar
+              </p>
+              <p className="text-amber-800 text-xs mt-0.5">
+                Gifted complimentary memberships are free cards and should not be charged as customer debt. Waive all to ₹0 with one click.
+              </p>
+            </div>
+          </div>
+          <Button
+            size="sm"
+            onClick={handleClearGiftMembersDues}
+            disabled={isClearingGiftDues}
+            className="h-8 px-4 text-xs font-semibold bg-amber-950 hover:bg-amber-900 text-white rounded-xl shrink-0 shadow-xs"
+          >
+            {isClearingGiftDues ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 mr-1.5 text-emerald-400" />
+            )}
+            Clear Gift Dues to ₹0
+          </Button>
+        </div>
+      )}
 
       <SectionCard
         title="Member Directory"

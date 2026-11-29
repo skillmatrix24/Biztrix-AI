@@ -78,6 +78,7 @@ import { toast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { suggestProjectTasks } from "@/ai/flows/suggest-project-tasks";
+import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
 import {
   PageHeader,
   KpiStatCard,
@@ -1125,19 +1126,15 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-slate-700">Assignee</Label>
-                <Select value={quickTaskAssignee} onValueChange={setQuickTaskAssignee}>
-                  <SelectTrigger className="h-10 rounded-xl bg-white border-slate-300 text-xs shadow-xs font-medium">
-                    <SelectValue placeholder="Select Member" />
-                  </SelectTrigger>
-                  <SelectContent className="rounded-xl">
-                    <SelectItem value="unassigned" className="text-xs">Unassigned</SelectItem>
-                    {businessUsers.map((u: any) => (
-                      <SelectItem key={u.id} value={u.id} className="text-xs">
-                        {u.name || u.email}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <TeamAssigneeSelect
+                  businessId={businessId}
+                  initialMembers={businessUsers}
+                  selectedIds={quickTaskAssignee && quickTaskAssignee !== "unassigned" ? [quickTaskAssignee] : []}
+                  onChange={(ids) => setQuickTaskAssignee(ids[0] || "unassigned")}
+                  placeholder="Select Assignee..."
+                  mode="single"
+                  showBadgesBelow={false}
+                />
               </div>
 
               <div className="space-y-1.5">

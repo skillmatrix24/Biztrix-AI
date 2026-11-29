@@ -482,8 +482,43 @@ export function computeExecutiveReport(
   const avgOrderValue =
     filteredOrders.length > 0 ? Math.round(ordersRevenue / filteredOrders.length) : 0;
 
-  const totalUdhaar = customers.reduce((sum, c) => sum + Math.max(0, toNum(c?.creditBalance)), 0);
-  const udhaarCustomers = customers.filter((c) => toNum(c?.creditBalance) > 0);
+  // Identify customers who received complimentary / gifted memberships
+  const giftedMemberCustomerIds = new Set<string>();
+  const discountedMemberMap = new Map<string, number>();
+
+  for (const m of membershipsAll) {
+    const custId = m?.customerId;
+    if (!custId) continue;
+    const regType = String(m?.registrationType || '').toLowerCase();
+    const isGift = Boolean(m?.isGift) || regType === 'gifted' || String(m?.type || '').toLowerCase() === 'gift';
+    const isDiscount = Boolean(m?.isDiscount) || regType === 'discounted';
+
+    if (isGift) {
+      giftedMemberCustomerIds.add(custId);
+    } else if (isDiscount) {
+      const discAmt = toNum(m?.discountAmount || m?.discount);
+      if (discAmt > 0) {
+        discountedMemberMap.set(custId, discAmt);
+      }
+    }
+  }
+
+  const getEffectiveCustomerUdhaar = (c: any): number => {
+    const rawBal = Math.max(0, toNum(c?.creditBalance));
+    if (rawBal <= 0) return 0;
+    // Gifted (free) memberships must never be shown as pending customer udhaar
+    if (giftedMemberCustomerIds.has(c.id)) {
+      return 0;
+    }
+    const disc = discountedMemberMap.get(c.id);
+    if (disc && disc > 0) {
+      return Math.max(0, rawBal - disc);
+    }
+    return rawBal;
+  };
+
+  const totalUdhaar = customers.reduce((sum, c) => sum + getEffectiveCustomerUdhaar(c), 0);
+  const udhaarCustomers = customers.filter((c) => getEffectiveCustomerUdhaar(c) > 0);
   const totalPayable = vendors.reduce((sum, v) => sum + Math.max(0, toNum(v?.pendingBalance)), 0);
   const payableVendors = vendors.filter((v) => toNum(v?.pendingBalance) > 0);
 
@@ -714,7 +749,7 @@ export function computeExecutiveReport(
       name: c.name || 'Customer',
       phone: c.phone || '-',
       role: 'Customer Udhaar' as const,
-      amount: toNum(c.creditBalance),
+      amount: getEffectiveCustomerUdhaar(c),
       href: '/customers',
     })),
     ...payableVendors.map((v) => ({

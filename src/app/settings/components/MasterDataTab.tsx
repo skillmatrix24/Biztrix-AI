@@ -62,6 +62,7 @@ import { collection } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { createMerchantProduct } from "@/app/actions/product-actions";
+import { resolveTenantCashbookTypes } from "@/lib/cashbook-types";
 
 const INDIAN_STATES = [
   "Andhra Pradesh",
@@ -289,7 +290,7 @@ export function MasterDataTab({
     "Wholesale",
     "Risky",
   ];
-  const cashbookTypes = business?.cashbookTypes || ["Credit", "Debit"];
+  const cashbookTypes = resolveTenantCashbookTypes(business?.cashbookTypes);
   const baseUnits = business?.baseUnits || [
     "pcs",
     "kg",
@@ -734,7 +735,7 @@ export function MasterDataTab({
             isComplex={true}
             onAdd={(v: { name: string; impact: string }) => {
               if (!businessRef) return;
-              const existing = business?.cashbookTypes || [];
+              const existing = cashbookTypes;
               updateDocumentNonBlocking(businessRef, {
                 cashbookTypes: [...existing, v],
               });
@@ -742,7 +743,7 @@ export function MasterDataTab({
             }}
             onRemove={(val: { name: string; impact: string }) => {
               if (!businessRef || !isAdmin) return;
-              const filtered = (business?.cashbookTypes || []).filter(
+              const filtered = cashbookTypes.filter(
                 (v: any) => v.name !== val.name
               );
               updateDocumentNonBlocking(businessRef, {

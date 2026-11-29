@@ -134,6 +134,11 @@ import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
 import { PageHeader, KpiStatCard, SectionCard } from "@/components/ui/editorial";
+import {
+  isStaffAdminRole,
+  resolveAccessLevel,
+  resolveDeepRules,
+} from "@/lib/staff-payroll";
 
 const DEFAULT_UNITS = ["pcs", "kg", "box", "packet", "unit", "litre", "meter"];
 const DEFAULT_GST_SLABS = [0, 5, 12, 18, 28];
@@ -160,6 +165,32 @@ export default function InventoryPage() {
 
   const currencySymbol = getCurrencySymbol(business?.currency);
   const dynamicCategories = business?.cashbookCategories || ["Sales", "Expense", "Rent", "Salary", "Purchase", "Utility", "Other"];
+
+  // Granular RBAC and Deep Rules
+  const userRole = (userProfile?.role || "staff").trim().toLowerCase();
+  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
+  const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
+  const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
+  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
+
+  const inventoryAccessLevel = useMemo(() => {
+    if (isPrivileged) return "full";
+    return resolveAccessLevel(business?.rbacMatrix, "Inventory & Stock Adjustments", userRole);
+  }, [isPrivileged, business?.rbacMatrix, userRole]);
+
+  const canEditInventory = inventoryAccessLevel === "write" || inventoryAccessLevel === "full";
+  const canDeleteInventory = inventoryAccessLevel === "full";
+
+  const deepRules = useMemo(() => {
+    if (isPrivileged) {
+      return {
+        hideCostPrice: false,
+        canAdjustStock: true,
+        canRecordWastage: true,
+      };
+    }
+    return resolveDeepRules(business?.rbacDeepRules, userRole);
+  }, [isPrivileged, business?.rbacDeepRules, userRole]);
 
 
   // Safe bounded query (limit 200) to prevent unbounded memory reads
@@ -649,6 +680,14 @@ export default function InventoryPage() {
   // Quick Stock Adjustment Dialog Trigger
   const openQuickStockAdjust = (e: React.MouseEvent, p: Product) => {
     e.stopPropagation();
+    if (!deepRules.canAdjustStock) {
+      toast({
+        variant: "destructive",
+        title: "Adjustment Restricted",
+        description: "Manual stock adjustment is restricted for your role. Contact business admin.",
+      });
+      return;
+    }
     setAdjustTargetProduct(p);
     setAdjustType('add');
     setAdjustQty("");
@@ -1664,16 +1703,25 @@ export default function InventoryPage() {
               />
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">Purchase cost ({currencySymbol})</Label>
-              <Input
-                type="number"
-                value={formCost}
-                onChange={(e) => setFormCost(e.target.value)}
-                className="h-10 rounded-xl bg-white border-slate-200 font-mono tabular-nums font-semibold text-sm"
-                placeholder="0.00"
-              />
-            </div>
+            {!deepRules.hideCostPrice ? (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">Purchase cost ({currencySymbol})</Label>
+                <Input
+                  type="number"
+                  value={formCost}
+                  onChange={(e) => setFormCost(e.target.value)}
+                  className="h-10 rounded-xl bg-white border-slate-200 font-mono tabular-nums font-semibold text-sm"
+                  placeholder="0.00"
+                />
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-500">Purchase cost ({currencySymbol})</Label>
+                <div className="h-10 px-3 flex items-center rounded-xl bg-slate-100 border border-slate-200 text-xs text-slate-400 font-mono">
+                  •••• Protected
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold text-slate-700">Safety stock threshold</Label>
@@ -1688,18 +1736,33 @@ export default function InventoryPage() {
 
           {/* Pricing analytics helper */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <Calculator className="h-4 w-4 text-slate-600" />
-                <div>
-                  <p className="text-xs font-semibold text-slate-900">Profit margin</p>
-                  <p className="text-[11px] text-slate-500">Markup over purchase cost</p>
+            {!deepRules.hideCostPrice ? (
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Calculator className="h-4 w-4 text-slate-600" />
+                  <div>
+                    <p className="text-xs font-semibold text-slate-900">Profit margin</p>
+                    <p className="text-[11px] text-slate-500">Markup over purchase cost</p>
+                  </div>
                 </div>
+                <p className={cn("text-lg font-bold font-mono tabular-nums", formMarginPercent >= 20 ? "text-emerald-700" : "text-amber-700")}>
+                  {formMarginPercent}%
+                </p>
               </div>
-              <p className={cn("text-lg font-bold font-mono tabular-nums", formMarginPercent >= 20 ? "text-emerald-700" : "text-amber-700")}>
-                {formMarginPercent}%
-              </p>
-            </div>
+            ) : (
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <Calculator className="h-4 w-4 text-slate-400" />
+                  <div>
+                    <p className="text-xs font-semibold text-slate-600">Profit margin</p>
+                    <p className="text-[11px] text-slate-400">Hidden by policy</p>
+                  </div>
+                </div>
+                <p className="text-xs font-mono font-bold text-slate-400">
+                  ••••
+                </p>
+              </div>
+            )}
 
             <div className="p-3.5 bg-emerald-50/70 rounded-xl border border-emerald-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">

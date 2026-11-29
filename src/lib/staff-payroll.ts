@@ -65,7 +65,7 @@ export const PAYROLL_MONTHS = [
   "December",
 ] as const;
 
-export const DEFAULT_TEAM_ROLES = ["Staff", "Manager", "Supervisor", "Technician", "Sales Executive", "Agent", "Accountant", "Admin"] as const;
+export const DEFAULT_TEAM_ROLES = ["Staff", "Manager", "Supervisor", "Technician", "Sales Executive", "Agent", "Accountant", "Storekeeper", "Admin"] as const;
 
 export function parseNonNegativeNumber(value: unknown): number {
   if (typeof value === "number") {
@@ -1228,7 +1228,258 @@ export const DEFAULT_RBAC_MATRIX: RolePermissionRule[] = [
   },
 ];
 
-export type RbacMatrixStore = Record<string, Record<string, boolean>>;
+/**
+ * 4-Way Granular Access Levels for Business Modules
+ * 🔴 No Access ("none") - Module completely hidden/blocked
+ * 🔵 Read Only ("read") - View & analyze reports, cannot add/edit/delete
+ * 🟢 Read & Write ("write") - Create new records & edit existing ones (cannot delete)
+ * 🟣 Full Access ("full") - Full control including deletion, voiding, and exports
+ */
+export type RbacAccessLevel = "none" | "read" | "write" | "full";
+
+export interface RbacLevelMeta {
+  key: RbacAccessLevel;
+  label: string;
+  hindiLabel: string;
+  badgeEmoji: string;
+  badgeClass: string;
+  activeClass: string;
+  borderClass: string;
+  description: string;
+}
+
+export const RBAC_ACCESS_LEVELS: Record<RbacAccessLevel, RbacLevelMeta> = {
+  none: {
+    key: "none",
+    label: "No Access",
+    hindiLabel: "पेज बिल्कुल बंद",
+    badgeEmoji: "🔴",
+    badgeClass: "bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100",
+    activeClass: "bg-rose-600 text-white border-rose-600 shadow-sm",
+    borderClass: "border-rose-300",
+    description: "Access completely disabled. Staff cannot view, enter, or access this page.",
+  },
+  read: {
+    key: "read",
+    label: "Read Only",
+    hindiLabel: "सिर्फ देख सकता है (View Only)",
+    badgeEmoji: "🔵",
+    badgeClass: "bg-sky-50 text-sky-700 border-sky-200 hover:bg-sky-100",
+    activeClass: "bg-sky-600 text-white border-sky-600 shadow-sm",
+    borderClass: "border-sky-300",
+    description: "Can view pages, search records, and view summaries. Adding, editing, and deleting are disabled.",
+  },
+  write: {
+    key: "write",
+    label: "Read & Write",
+    hindiLabel: "नया बना व बदल सकता है (Create & Edit)",
+    badgeEmoji: "🟢",
+    badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
+    activeClass: "bg-emerald-600 text-white border-emerald-600 shadow-sm",
+    borderClass: "border-emerald-300",
+    description: "Can view records, create new bills/entries, and update records. Permanent deletion is restricted.",
+  },
+  full: {
+    key: "full",
+    label: "Full Access",
+    hindiLabel: "डिलीट सहित पूर्ण अधिकार (Full Access)",
+    badgeEmoji: "🟣",
+    badgeClass: "bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100",
+    activeClass: "bg-purple-700 text-white border-purple-700 shadow-sm",
+    borderClass: "border-purple-300",
+    description: "Complete unrestricted administrative control including deletion, voiding, overrides, and exports.",
+  },
+};
+
+/**
+ * Petpooja-Style Deep Action Rules for Granular Operational Control
+ */
+export interface RbacDeepRules {
+  // Inventory & Pricing Controls
+  hideCostPrice: boolean;          // खरीद मूल्य छुपाएं (Staff cannot see supplier purchase cost & profit margins)
+  canEditPrice: boolean;           // रेट बदलने की अनुमति (Allow modifying unit price on POS checkout)
+  canAdjustStock: boolean;         // स्टॉक सुधार की अनुमति (Allow manual inventory count correction)
+  canRecordWastage: boolean;       // नुकसान दर्ज करने की अनुमति (Allow recording damaged/spoiled items)
+
+  // Billing & Discounts Controls
+  canApplyDiscount: boolean;       // छूट देने की अनुमति (Allow applying order discount at counter)
+  maxDiscountPercent: number;      // अधिकतम डिस्काउंट सीमा % (Max discount cap, e.g. 10%)
+  canGiveFreebie: boolean;         // फ्री/गिफ्टेड आइटम की अनुमति (Allow adding complimentary/gift items)
+  canVoidBill: boolean;            // बिल रद्द करने की अनुमति (Allow cancelling/voiding completed bills)
+  canAllowUdhaar: boolean;         // उधार बिलिंग की अनुमति (Allow counter checkout on credit/udhaar)
+
+  // Customer & Udhaar Controls
+  maskCustomerPhone: boolean;      // ग्राहक का फोन नंबर छुपाएं (Mask customer phone numbers e.g. 98765*****)
+  restrictCustomerExport: boolean; // ग्राहक डेटा डाउनलोड बंद (Prevent exporting customer contacts to CSV)
+  canWaiveUdhaar: boolean;         // उधार माफ़ करने की अनुमति (Allow waiving or writing off customer dues)
+
+  // Cashbook & Finance Controls
+  hideDailyRevenue: boolean;       // दिन का कुल गल्ला/रेवेन्यू छुपाएं (Hide net cash in hand & daily revenue)
+  hideProfitMargin: boolean;       // मुनाफ़ा और मार्जिन छुपाएं (Hide profit calculations & markups)
+  restrictCashbookDelete: boolean; // कैशबुक एंट्री डिलीट करना बंद (Prevent staff from deleting cashbook rows)
+}
+
+export type RbacMatrixStore = Record<string, Record<string, RbacAccessLevel | boolean>>;
+export type RbacDeepRulesStore = Record<string, Partial<RbacDeepRules>>;
+
+/**
+ * Default deep rule sets per role
+ */
+export const DEFAULT_DEEP_RULES: Record<string, RbacDeepRules> = {
+  admin: {
+    hideCostPrice: false,
+    canEditPrice: true,
+    canAdjustStock: true,
+    canRecordWastage: true,
+    canApplyDiscount: true,
+    maxDiscountPercent: 100,
+    canGiveFreebie: true,
+    canVoidBill: true,
+    canAllowUdhaar: true,
+    maskCustomerPhone: false,
+    restrictCustomerExport: false,
+    canWaiveUdhaar: true,
+    hideDailyRevenue: false,
+    hideProfitMargin: false,
+    restrictCashbookDelete: false,
+  },
+  manager: {
+    hideCostPrice: false,
+    canEditPrice: true,
+    canAdjustStock: true,
+    canRecordWastage: true,
+    canApplyDiscount: true,
+    maxDiscountPercent: 25,
+    canGiveFreebie: true,
+    canVoidBill: true,
+    canAllowUdhaar: true,
+    maskCustomerPhone: false,
+    restrictCustomerExport: false,
+    canWaiveUdhaar: true,
+    hideDailyRevenue: false,
+    hideProfitMargin: false,
+    restrictCashbookDelete: false,
+  },
+  accountant: {
+    hideCostPrice: false,
+    canEditPrice: false,
+    canAdjustStock: false,
+    canRecordWastage: false,
+    canApplyDiscount: false,
+    maxDiscountPercent: 0,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: true,
+    maskCustomerPhone: false,
+    restrictCustomerExport: false,
+    canWaiveUdhaar: true,
+    hideDailyRevenue: false,
+    hideProfitMargin: false,
+    restrictCashbookDelete: false,
+  },
+  storekeeper: {
+    hideCostPrice: true,
+    canEditPrice: false,
+    canAdjustStock: true,
+    canRecordWastage: true,
+    canApplyDiscount: false,
+    maxDiscountPercent: 0,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: false,
+    maskCustomerPhone: true,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: true,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+  sales_executive: {
+    hideCostPrice: true,
+    canEditPrice: false,
+    canAdjustStock: false,
+    canRecordWastage: false,
+    canApplyDiscount: true,
+    maxDiscountPercent: 10,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: true,
+    maskCustomerPhone: false,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: true,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+  supervisor: {
+    hideCostPrice: false,
+    canEditPrice: true,
+    canAdjustStock: true,
+    canRecordWastage: true,
+    canApplyDiscount: true,
+    maxDiscountPercent: 15,
+    canGiveFreebie: true,
+    canVoidBill: true,
+    canAllowUdhaar: true,
+    maskCustomerPhone: false,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: false,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+  staff: {
+    hideCostPrice: true,
+    canEditPrice: false,
+    canAdjustStock: false,
+    canRecordWastage: false,
+    canApplyDiscount: true,
+    maxDiscountPercent: 5,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: false,
+    maskCustomerPhone: true,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: true,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+  technician: {
+    hideCostPrice: true,
+    canEditPrice: false,
+    canAdjustStock: false,
+    canRecordWastage: false,
+    canApplyDiscount: false,
+    maxDiscountPercent: 0,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: false,
+    maskCustomerPhone: true,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: true,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+  agent: {
+    hideCostPrice: true,
+    canEditPrice: false,
+    canAdjustStock: false,
+    canRecordWastage: false,
+    canApplyDiscount: true,
+    maxDiscountPercent: 10,
+    canGiveFreebie: false,
+    canVoidBill: false,
+    canAllowUdhaar: false,
+    maskCustomerPhone: true,
+    restrictCustomerExport: true,
+    canWaiveUdhaar: false,
+    hideDailyRevenue: true,
+    hideProfitMargin: true,
+    restrictCashbookDelete: true,
+  },
+};
 
 /**
  * Normalizes a role name to a safe object key, e.g. "Manager" -> "manager", "Field Agent" -> "field_agent"
@@ -1248,44 +1499,175 @@ export function isRbacRoleLocked(moduleName: string, roleKey: string): boolean {
 }
 
 /**
- * Resolves the effective permission for a given module and role
+ * Resolves the 4-way granular access level ("none" | "read" | "write" | "full")
+ */
+export function resolveAccessLevel(
+  customMatrix: RbacMatrixStore | null | undefined,
+  moduleName: string,
+  roleKey: string
+): RbacAccessLevel {
+  const normKey = normalizeRoleKey(roleKey);
+
+  // Locked admin roles always remain full access to prevent tenant lockout
+  if (isRbacRoleLocked(moduleName, normKey)) {
+    return "full";
+  }
+
+  // Check saved custom matrix first
+  if (customMatrix && customMatrix[moduleName]) {
+    const customVal = customMatrix[moduleName][normKey];
+    if (typeof customVal === "string") {
+      if (customVal === "none" || customVal === "read" || customVal === "write" || customVal === "full") {
+        return customVal;
+      }
+    }
+    if (typeof customVal === "boolean") {
+      return customVal ? (normKey === "admin" ? "full" : "write") : "none";
+    }
+  }
+
+  // Default fallbacks for built-in roles
+  if (normKey === "admin") return "full";
+
+  const defaultRule = DEFAULT_RBAC_MATRIX.find((r) => r.module === moduleName);
+  if (defaultRule) {
+    const rawVal = (defaultRule as any)[normKey];
+    if (typeof rawVal === "boolean") {
+      if (!rawVal) return "none";
+      if (normKey === "manager") return "full";
+      return "write";
+    }
+  }
+
+  // Default role-specific fallbacks
+  if (normKey === "manager") {
+    if (moduleName.includes("Accounting") || moduleName.includes("OS Settings")) return "none";
+    if (moduleName.includes("Payroll")) return "write";
+    return "full";
+  }
+
+  if (normKey === "accountant") {
+    if (moduleName.includes("OS Settings")) return "none";
+    if (moduleName.includes("Accounting") || moduleName.includes("Invoices") || moduleName.includes("Payroll")) return "full";
+    if (moduleName.includes("Customer") || moduleName.includes("Attendance")) return "write";
+    return "read";
+  }
+
+  if (normKey === "storekeeper") {
+    if (moduleName.includes("Inventory")) return "full";
+    if (moduleName.includes("Customer") || moduleName.includes("Attendance")) return "write";
+    if (moduleName.includes("Dashboard") || moduleName.includes("Billing")) return "read";
+    return "none";
+  }
+
+  if (normKey === "sales_executive") {
+    if (moduleName.includes("Billing") || moduleName.includes("Quotations") || moduleName.includes("Sales CRM") || moduleName.includes("Customer")) return "write";
+    if (moduleName.includes("Dashboard") || moduleName.includes("Invoices") || moduleName.includes("Inventory")) return "read";
+    return "none";
+  }
+
+  if (normKey === "supervisor") {
+    if (moduleName.includes("Payroll") || moduleName.includes("Accounting") || moduleName.includes("OS Settings")) return "none";
+    if (moduleName.includes("Invoices") || moduleName.includes("Inventory") || moduleName.includes("Dashboard")) return "read";
+    return "write";
+  }
+
+  if (normKey === "staff") {
+    if (moduleName.includes("Billing") || moduleName.includes("Quotations") || moduleName.includes("Sales CRM") || moduleName.includes("Customer") || moduleName.includes("Attendance")) return "write";
+    if (moduleName.includes("Dashboard")) return "read";
+    return "none";
+  }
+
+  if (normKey === "technician") {
+    if (moduleName.includes("Attendance")) return "write";
+    if (moduleName.includes("Inventory") || moduleName.includes("Customer") || moduleName.includes("Dashboard")) return "read";
+    return "none";
+  }
+
+  if (normKey === "agent") {
+    if (moduleName.includes("Quotations") || moduleName.includes("Sales CRM")) return "write";
+    if (moduleName.includes("Dashboard")) return "read";
+    return "none";
+  }
+
+  // Unknown custom role default: none
+  return "none";
+}
+
+/**
+ * Resolves the effective permission for a given module and role (backward-compatible boolean)
+ * Returns true if level is "read", "write", or "full". Returns false if "none".
  */
 export function resolveEffectivePermission(
   customMatrix: RbacMatrixStore | null | undefined,
   moduleName: string,
   roleKey: string
 ): boolean {
-  const normKey = normalizeRoleKey(roleKey);
-
-  // Locked admin roles always remain granted to prevent tenant lockout
-  if (isRbacRoleLocked(moduleName, normKey)) {
-    return true;
-  }
-
-  // Check saved custom matrix first
-  if (customMatrix && customMatrix[moduleName] && typeof customMatrix[moduleName][normKey] === "boolean") {
-    return customMatrix[moduleName][normKey];
-  }
-
-  // Fallback to default matrix
-  const defaultRule = DEFAULT_RBAC_MATRIX.find((r) => r.module === moduleName);
-  if (defaultRule) {
-    if (typeof (defaultRule as any)[normKey] === "boolean") {
-      return (defaultRule as any)[normKey];
-    }
-    if (normKey === "admin") return defaultRule.admin;
-    if (normKey === "manager") return defaultRule.manager;
-    if (normKey === "supervisor") return defaultRule.supervisor;
-    if (normKey === "staff") return defaultRule.staff;
-    if (normKey === "agent") return defaultRule.agent;
-  }
-
-  // Default fallback for custom roles: false unless admin
-  return normKey === "admin";
+  return resolveAccessLevel(customMatrix, moduleName, roleKey) !== "none";
 }
 
 /**
- * Immutably updates the RBAC matrix with a new permission value
+ * Checks whether a role has write permission ("write" or "full")
+ */
+export function canWriteModule(
+  customMatrix: RbacMatrixStore | null | undefined,
+  moduleName: string,
+  roleKey: string
+): boolean {
+  const level = resolveAccessLevel(customMatrix, moduleName, roleKey);
+  return level === "write" || level === "full";
+}
+
+/**
+ * Checks whether a role has full/delete permission ("full")
+ */
+export function canDeleteModule(
+  customMatrix: RbacMatrixStore | null | undefined,
+  moduleName: string,
+  roleKey: string
+): boolean {
+  const level = resolveAccessLevel(customMatrix, moduleName, roleKey);
+  return level === "full";
+}
+
+/**
+ * Resolves effective deep action rules for a role
+ */
+export function resolveDeepRules(
+  customDeepRules: RbacDeepRulesStore | null | undefined,
+  roleKey: string
+): RbacDeepRules {
+  const normKey = normalizeRoleKey(roleKey);
+  const baseDefaults = DEFAULT_DEEP_RULES[normKey] || DEFAULT_DEEP_RULES.staff;
+  const custom = customDeepRules?.[normKey];
+  if (!custom) return { ...baseDefaults };
+
+  return {
+    ...baseDefaults,
+    ...custom,
+  };
+}
+
+/**
+ * Immutably updates the RBAC matrix with a new granular access level
+ */
+export function updateRbacAccessLevel(
+  currentMatrix: RbacMatrixStore | null | undefined,
+  moduleName: string,
+  roleKey: string,
+  nextLevel: RbacAccessLevel
+): RbacMatrixStore {
+  const normKey = normalizeRoleKey(roleKey);
+  const nextMatrix: RbacMatrixStore = { ...(currentMatrix || {}) };
+  nextMatrix[moduleName] = {
+    ...(nextMatrix[moduleName] || {}),
+    [normKey]: nextLevel,
+  };
+  return nextMatrix;
+}
+
+/**
+ * Immutably updates the RBAC matrix with a boolean permission value (backward-compatible)
  */
 export function updateRbacPermission(
   currentMatrix: RbacMatrixStore | null | undefined,
@@ -1294,11 +1676,24 @@ export function updateRbacPermission(
   nextValue: boolean
 ): RbacMatrixStore {
   const normKey = normalizeRoleKey(roleKey);
-  const nextMatrix: RbacMatrixStore = { ...(currentMatrix || {}) };
-  nextMatrix[moduleName] = {
-    ...(nextMatrix[moduleName] || {}),
-    [normKey]: nextValue,
-  };
-  return nextMatrix;
+  const level: RbacAccessLevel = nextValue ? (normKey === "admin" ? "full" : "write") : "none";
+  return updateRbacAccessLevel(currentMatrix, moduleName, roleKey, level);
+}
+
+/**
+ * Immutably updates a specific deep action rule for a role
+ */
+export function updateRbacDeepRule<K extends keyof RbacDeepRules>(
+  currentRules: RbacDeepRulesStore | null | undefined,
+  roleKey: string,
+  ruleKey: K,
+  ruleValue: RbacDeepRules[K]
+): RbacDeepRulesStore {
+  const normKey = normalizeRoleKey(roleKey);
+  const nextStore: RbacDeepRulesStore = { ...(currentRules || {}) };
+  const roleRules = { ...(nextStore[normKey] || {}) };
+  roleRules[ruleKey] = ruleValue;
+  nextStore[normKey] = roleRules;
+  return nextStore;
 }
 

@@ -233,6 +233,7 @@ function ProjectsPageContent() {
             leadsList={leadsList} 
             businessUsers={businessUsers} 
             initialLead={prefillLead}
+            businessId={businessId}
           />
         }
       />

@@ -14,11 +14,32 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sliders,
+  Table as TableIcon,
+  ChevronDown,
+  Percent,
+  Sparkles,
+  Eye,
+  EyeOff,
+  DollarSign,
+  PhoneOff,
+  FileSpreadsheet,
+  Trash2,
+  Package,
+  Receipt,
+  BookOpen,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { SectionCard } from "@/components/ui/editorial";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { updateDocumentNonBlocking } from "@/firebase";
 import { toast } from "@/hooks/use-toast";
 import {
@@ -26,9 +47,16 @@ import {
   DEFAULT_RBAC_MATRIX,
   isRbacRoleLocked,
   normalizeRoleKey,
+  resolveAccessLevel,
   resolveEffectivePermission,
-  updateRbacPermission,
+  updateRbacAccessLevel,
+  RbacAccessLevel,
+  RBAC_ACCESS_LEVELS,
   RbacMatrixStore,
+  RbacDeepRules,
+  RbacDeepRulesStore,
+  resolveDeepRules,
+  updateRbacDeepRule,
 } from "@/lib/staff-payroll";
 import { cn } from "@/lib/utils";
 
@@ -51,12 +79,24 @@ export function RolesTab({
   const [moduleSearch, setModuleSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [isResetting, setIsResetting] = useState(false);
+  const [viewMode, setViewMode] = useState<"inspector" | "matrix">("inspector");
 
   // Dynamic roles defined by user/system
   const dynamicRoles = useMemo(
     () => getDynamicRoleOptions(business?.staffRoles),
     [business?.staffRoles]
   );
+
+  // Active role selected for Deep Inspector view (defaults to Staff or Manager)
+  const [selectedRoleKey, setSelectedRoleKey] = useState<string>("staff");
+
+  // Ensure selectedRoleKey remains valid if custom roles change
+  const activeRoleName = useMemo(() => {
+    const found = dynamicRoles.find(
+      (r) => normalizeRoleKey(r) === selectedRoleKey
+    );
+    return found || dynamicRoles[0] || "Staff";
+  }, [dynamicRoles, selectedRoleKey]);
 
   // Active role columns to render in matrix
   const roleColumns = useMemo(() => {
@@ -80,10 +120,14 @@ export function RolesTab({
     return counts;
   }, [businessUsers]);
 
-  // Saved custom matrix from business document
+  // Saved custom matrix and deep rules from business document
   const savedMatrix = (business?.rbacMatrix || null) as RbacMatrixStore | null;
+  const savedDeepRules = (business?.rbacDeepRules ||
+    null) as RbacDeepRulesStore | null;
+
   const hasCustomOverrides = Boolean(
-    savedMatrix && Object.keys(savedMatrix).length > 0
+    (savedMatrix && Object.keys(savedMatrix).length > 0) ||
+      (savedDeepRules && Object.keys(savedDeepRules).length > 0)
   );
 
   // Handle adding custom operational role
@@ -103,6 +147,7 @@ export function RolesTab({
       staffRoles: [...dynamicRoles, clean],
     });
     setNewRoleName("");
+    setSelectedRoleKey(normalizeRoleKey(clean));
     toast({ title: "Role Added", description: `"${clean}" role created.` });
   };
 
@@ -118,23 +163,29 @@ export function RolesTab({
       });
       return;
     }
+    const filtered = dynamicRoles.filter((r) => r !== roleToRemove);
     updateDocumentNonBlocking(businessRef, {
-      staffRoles: dynamicRoles.filter((r) => r !== roleToRemove),
+      staffRoles: filtered,
     });
+    if (normalizeRoleKey(roleToRemove) === selectedRoleKey) {
+      setSelectedRoleKey("staff");
+    }
     toast({ title: "Role Removed", description: `"${roleToRemove}" removed.` });
   };
 
-  // Handle manual toggle of role permission
-  const handleTogglePermission = (
+  // Handle setting 4-way access level
+  const handleSetAccessLevel = (
     moduleName: string,
     roleKey: string,
+    nextLevel: RbacAccessLevel,
     roleLabel: string
   ) => {
     if (!isAdmin || isTrialExpired || !businessRef) {
       toast({
         variant: "destructive",
         title: "Permission Denied",
-        description: "Only business owners or administrators can edit operational role access.",
+        description:
+          "Only business owners or administrators can edit operational role access.",
       });
       return;
     }
@@ -142,43 +193,78 @@ export function RolesTab({
     if (isRbacRoleLocked(moduleName, roleKey)) {
       toast({
         title: "Admin Lockout Protection",
-        description: "Admin must retain permanent access to this module to prevent business lockout.",
+        description:
+          "Admin must retain permanent full access to this module to prevent business lockout.",
       });
       return;
     }
 
-    const currentAccess = resolveEffectivePermission(savedMatrix, moduleName, roleKey);
-    const nextAccess = !currentAccess;
-
-    const nextMatrix = updateRbacPermission(
+    const nextMatrix = updateRbacAccessLevel(
       savedMatrix,
       moduleName,
       roleKey,
-      nextAccess
+      nextLevel
     );
 
     updateDocumentNonBlocking(businessRef, {
       rbacMatrix: nextMatrix,
     });
 
+    const levelMeta = RBAC_ACCESS_LEVELS[nextLevel];
     toast({
-      title: nextAccess ? "Access Granted" : "Access Revoked",
-      description: `${roleLabel} access for "${moduleName}" is now ${nextAccess ? "Allowed" : "Restricted"}.`,
+      title: `${levelMeta.badgeEmoji} ${levelMeta.label}`,
+      description: `${roleLabel} for "${moduleName}" is now ${levelMeta.label} (${levelMeta.hindiLabel}).`,
     });
   };
 
-  // Handle reset to default system matrix
+  // Handle toggling deep action switch
+  const handleToggleDeepRule = <K extends keyof RbacDeepRules>(
+    roleKey: string,
+    ruleKey: K,
+    ruleValue: RbacDeepRules[K],
+    ruleLabel: string
+  ) => {
+    if (!isAdmin || isTrialExpired || !businessRef) {
+      toast({
+        variant: "destructive",
+        title: "Permission Denied",
+        description:
+          "Only business owners or administrators can edit deep operational controls.",
+      });
+      return;
+    }
+
+    const nextDeepRules = updateRbacDeepRule(
+      savedDeepRules,
+      roleKey,
+      ruleKey,
+      ruleValue
+    );
+
+    updateDocumentNonBlocking(businessRef, {
+      rbacDeepRules: nextDeepRules,
+    });
+
+    toast({
+      title: "Deep Rule Updated",
+      description: `"${ruleLabel}" for ${activeRoleName} updated to ${String(ruleValue)}.`,
+    });
+  };
+
+  // Handle reset to default system matrix & deep rules
   const handleResetDefaults = () => {
     if (!isAdmin || isTrialExpired || !businessRef) return;
     setIsResetting(true);
     updateDocumentNonBlocking(businessRef, {
       rbacMatrix: null,
+      rbacDeepRules: null,
     });
     setTimeout(() => {
       setIsResetting(false);
       toast({
         title: "Reset to Default Policy",
-        description: "All role operational permissions have been restored to Biztrix default settings.",
+        description:
+          "All role operational permissions and deep rules have been restored to Biztrix default settings.",
       });
     }, 200);
   };
@@ -205,6 +291,11 @@ export function RolesTab({
       return matchesCategory && matchesQuery;
     });
   }, [moduleSearch, selectedCategory]);
+
+  // Current active role deep rules
+  const activeDeepRules = useMemo(() => {
+    return resolveDeepRules(savedDeepRules, selectedRoleKey);
+  }, [savedDeepRules, selectedRoleKey]);
 
   return (
     <div className="space-y-6 text-left">
@@ -263,22 +354,52 @@ export function RolesTab({
           <div className="flex flex-wrap gap-2 pt-2">
             {dynamicRoles.map((r: string) => {
               const assignedCount = roleMemberCounts[r] || 0;
-              const isDefaultProtected = ["Admin", "Manager", "Staff"].includes(r);
+              const isDefaultProtected = [
+                "Admin",
+                "Manager",
+                "Staff",
+                "Accountant",
+                "Storekeeper",
+              ].includes(r);
+              const rKey = normalizeRoleKey(r);
+              const isSelected = selectedRoleKey === rKey;
+
               return (
                 <div
                   key={r}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 shadow-sm"
+                  onClick={() => setSelectedRoleKey(rKey)}
+                  className={cn(
+                    "inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-all shadow-xs",
+                    isSelected
+                      ? "bg-slate-900 text-white border-slate-900 ring-2 ring-slate-900/20"
+                      : "bg-white text-slate-800 border-slate-200 hover:bg-slate-50 hover:border-slate-300"
+                  )}
                 >
-                  <span className="font-semibold text-slate-900">{r}</span>
-                  <span className="text-[11px] font-mono tabular-nums text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">
-                    {assignedCount} member{assignedCount === 1 ? "" : "s"}
+                  <span className="font-semibold">{r}</span>
+                  <span
+                    className={cn(
+                      "text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded-md",
+                      isSelected
+                        ? "bg-slate-800 text-slate-200"
+                        : "bg-slate-100 text-slate-500"
+                    )}
+                  >
+                    {assignedCount}
                   </span>
                   {!isDefaultProtected && isAdmin && !isTrialExpired && (
                     <button
                       type="button"
                       aria-label={`Remove ${r} role`}
-                      onClick={() => handleRemoveRole(r)}
-                      className="text-slate-400 hover:text-rose-600 transition-colors ml-0.5"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveRole(r);
+                      }}
+                      className={cn(
+                        "transition-colors ml-0.5",
+                        isSelected
+                          ? "text-slate-400 hover:text-rose-300"
+                          : "text-slate-400 hover:text-rose-600"
+                      )}
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -290,17 +411,51 @@ export function RolesTab({
         </div>
       </SectionCard>
 
-      {/* Role-Based Access Control (RBAC) Matrix with Manual Check/Uncheck Editing */}
+      {/* Role-Based Access Control (RBAC) with 4-Way Selector & Petpooja Deep Rules */}
       <SectionCard
-        title="Role-Wise Operational Access"
-        description="Har role ke liye modules ka access manually check ya uncheck karke customize karein. Changes instant auto-save hote hain."
+        title="Role-Wise Operational Access & Deep Controls"
+        description="Har module ke samne 4-way access selector (🔴 No Access, 🔵 Read Only, 🟢 Read & Write, 🟣 Full Access) aur Petpooja deep action switches se poora control rakhein."
         headerRight={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* View Mode Toggle */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80">
+              <button
+                type="button"
+                onClick={() => setViewMode("inspector")}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all",
+                  viewMode === "inspector"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <Sliders className="h-3.5 w-3.5" />
+                <span>Deep Inspector</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("matrix")}
+                className={cn(
+                  "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all",
+                  viewMode === "matrix"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                )}
+              >
+                <TableIcon className="h-3.5 w-3.5" />
+                <span>All-Roles Matrix</span>
+              </button>
+            </div>
+
             {hasCustomOverrides && (
-              <Badge variant="outline" className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[11px] font-medium px-2 py-0.5">
-                Custom Policy Active
+              <Badge
+                variant="outline"
+                className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[11px] font-medium px-2 py-0.5"
+              >
+                Custom Active
               </Badge>
             )}
+
             {hasCustomOverrides && isAdmin && !isTrialExpired && (
               <Button
                 type="button"
@@ -318,171 +473,812 @@ export function RolesTab({
         }
         bodyClassName="p-0"
       >
-        {/* Controls Toolbar: Search & Category Chips */}
-        <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-sm">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-            <Input
-              value={moduleSearch}
-              onChange={(e) => setModuleSearch(e.target.value)}
-              placeholder="Search business modules..."
-              className="pl-8 h-8 rounded-lg bg-white border-slate-200 text-xs"
-            />
+        {/* Controls Toolbar: Role Pills + Search + Category Filter */}
+        <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200 space-y-3">
+          {/* Role Quick Selector Bar */}
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide py-0.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mr-1 shrink-0">
+                Active Role:
+              </span>
+              {dynamicRoles.map((r) => {
+                const rKey = normalizeRoleKey(r);
+                const isSelected = selectedRoleKey === rKey;
+                const isSuper = rKey === "admin";
+
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setSelectedRoleKey(rKey)}
+                    className={cn(
+                      "px-3 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap flex items-center gap-1.5",
+                      isSelected
+                        ? "bg-slate-900 text-white shadow-xs scale-[1.02]"
+                        : "bg-white border border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-100"
+                    )}
+                  >
+                    <span>{r}</span>
+                    {isSuper && (
+                      <span className="text-[10px] text-amber-400 font-mono">
+                        👑
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Quick Helper Badge */}
+            <div className="text-[11px] text-slate-500 flex items-center gap-1">
+              <Info className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+              <span>
+                Configuring permissions for{" "}
+                <strong className="text-slate-800">{activeRoleName}</strong>
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
-            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400 shrink-0 mr-1" />
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={cn(
-                  "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap",
-                  selectedCategory === cat
-                    ? "bg-slate-900 text-white shadow-xs"
-                    : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                )}
-              >
-                {cat === "all" ? "All Modules" : cat}
-              </button>
-            ))}
+          {/* Search & Category Filter */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-1">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <Input
+                value={moduleSearch}
+                onChange={(e) => setModuleSearch(e.target.value)}
+                placeholder="Search business modules..."
+                className="pl-8 h-8 rounded-lg bg-white border-slate-200 text-xs"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-hide">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400 shrink-0 mr-1" />
+              {categories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap",
+                    selectedCategory === cat
+                      ? "bg-slate-900 text-white shadow-xs"
+                      : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  )}
+                >
+                  {cat === "all" ? "All Modules" : cat}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Interactive Matrix Table */}
-        <div className="overflow-x-auto scrollbar-hide">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
-                <th className="py-3.5 px-4 sm:px-6 min-w-[240px] sticky left-0 bg-slate-50 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">
-                  Business Module
-                </th>
-                {roleColumns.map((col) => (
-                  <th key={col.key} className="py-3 px-3 text-center whitespace-nowrap min-w-[95px]">
-                    <div className="flex flex-col items-center">
-                      <span className="text-slate-900 font-bold">{col.label}</span>
-                      {col.isAdmin && (
-                        <span className="text-[10px] text-slate-400 font-normal">Super Admin</span>
-                      )}
-                    </div>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-slate-700">
-              {filteredRules.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={roleColumns.length + 1}
-                    className="py-8 text-center text-slate-500 text-xs"
+        {/* VIEW 1: ROLE DEEP INSPECTOR (CARDS + 4-WAY BADGES + DEEP RULES) */}
+        {viewMode === "inspector" && (
+          <div className="divide-y divide-slate-100 p-3 sm:p-5 space-y-4">
+            {filteredRules.length === 0 ? (
+              <div className="py-12 text-center text-slate-500 text-xs">
+                No modules match &quot;{moduleSearch}&quot;
+              </div>
+            ) : (
+              filteredRules.map((rule) => {
+                const currentLevel = resolveAccessLevel(
+                  savedMatrix,
+                  rule.module,
+                  selectedRoleKey
+                );
+                const isLocked = isRbacRoleLocked(rule.module, selectedRoleKey);
+                const isDisabled = isLocked || !isAdmin || isTrialExpired;
+
+                // Identify deep control types relevant for this module
+                const isBillingModule = rule.module.includes("Billing");
+                const isInventoryModule = rule.module.includes("Inventory");
+                const isCustomerModule = rule.module.includes("Customer");
+                const isCashbookModule =
+                  rule.module.includes("Attendance") ||
+                  rule.module.includes("Accounting");
+
+                const hasDeepControls =
+                  currentLevel !== "none" &&
+                  (isBillingModule ||
+                    isInventoryModule ||
+                    isCustomerModule ||
+                    isCashbookModule);
+
+                return (
+                  <div
+                    key={rule.module}
+                    className="p-4 rounded-xl border border-slate-200 bg-white hover:border-slate-300 transition-all shadow-xs space-y-3.5"
                   >
-                    No modules match &quot;{moduleSearch}&quot;
-                  </td>
-                </tr>
-              ) : (
-                filteredRules.map((rule) => (
-                  <tr key={rule.module} className="group hover:bg-slate-50/60 transition-colors">
-                    <td className="py-3 px-4 sm:px-6 sticky left-0 bg-white group-hover:bg-slate-50/90 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] transition-colors">
-                      <div className="flex items-start gap-2">
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold text-slate-900">{rule.module}</span>
-                            {rule.category && (
-                              <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">
-                                {rule.category}
-                              </span>
+                    {/* Top Row: Module Info + 4-Way Access Selector */}
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+                      <div className="space-y-1 max-w-xl">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900 text-sm">
+                            {rule.module}
+                          </span>
+                          {rule.category && (
+                            <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">
+                              {rule.category}
+                            </span>
+                          )}
+                          {isLocked && (
+                            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
+                              <Lock className="h-3 w-3" /> Admin Protected
+                            </span>
+                          )}
+                        </div>
+                        {rule.description && (
+                          <p className="text-xs text-slate-500 leading-relaxed">
+                            {rule.description}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* 4-Way Selector Badges Group */}
+                      <div className="shrink-0">
+                        {isLocked ? (
+                          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-purple-50 border border-purple-200 text-purple-800 text-xs font-semibold">
+                            <span>🟣 Full Access</span>
+                            <span className="text-[10px] text-purple-600 bg-white px-1.5 py-0.5 rounded border border-purple-200">
+                              Locked
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-100/90 rounded-xl border border-slate-200">
+                            {(["none", "read", "write", "full"] as const).map(
+                              (lvl) => {
+                                const meta = RBAC_ACCESS_LEVELS[lvl];
+                                const isCurrent = currentLevel === lvl;
+
+                                return (
+                                  <button
+                                    key={lvl}
+                                    type="button"
+                                    disabled={isDisabled}
+                                    onClick={() =>
+                                      handleSetAccessLevel(
+                                        rule.module,
+                                        selectedRoleKey,
+                                        lvl,
+                                        activeRoleName
+                                      )
+                                    }
+                                    title={`${meta.label}: ${meta.hindiLabel}\n${meta.description}`}
+                                    className={cn(
+                                      "flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all select-none cursor-pointer",
+                                      isCurrent
+                                        ? meta.activeClass
+                                        : "text-slate-600 hover:text-slate-900 hover:bg-white/70",
+                                      isDisabled &&
+                                        "opacity-50 cursor-not-allowed hover:bg-transparent"
+                                    )}
+                                  >
+                                    <span className="text-xs leading-none">
+                                      {meta.badgeEmoji}
+                                    </span>
+                                    <span className="whitespace-nowrap">
+                                      {meta.label}
+                                    </span>
+                                  </button>
+                                );
+                              }
                             )}
                           </div>
-                          {rule.description && (
-                            <p className="text-[11px] text-slate-500 leading-normal line-clamp-1">
-                              {rule.description}
-                            </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Sub-Panel: Petpooja-Style Deep Action Controls */}
+                    {hasDeepControls && (
+                      <div className="mt-2 rounded-xl bg-slate-50/80 border border-slate-200 p-3.5 space-y-3">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                          <div className="flex items-center gap-2">
+                            <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
+                            <span className="text-xs font-bold text-slate-800">
+                              Petpooja Deep Action Controls for {activeRoleName}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-500 font-medium">
+                            Granular switches for fraud prevention & privacy
+                          </span>
+                        </div>
+
+                        {/* Deep Controls for Billing */}
+                        {isBillingModule && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                            {/* Allow Discount */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Allow Discounts (छूट देने की अनुमति)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can apply order discount at POS counter
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canApplyDiscount}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canApplyDiscount",
+                                    val,
+                                    "Allow Discounts"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Max Discount % Cap */}
+                            <div className="p-2.5 bg-white rounded-lg border border-slate-200 space-y-1.5">
+                              <div className="flex items-center justify-between">
+                                <span className="font-semibold text-slate-900">
+                                  Max Discount Cap % (अधिकतम छूट सीमा)
+                                </span>
+                                <span className="font-mono font-bold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded text-[11px]">
+                                  {activeDeepRules.maxDiscountPercent}%
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                {[0, 5, 10, 15, 25, 50, 100].map((pct) => (
+                                  <button
+                                    key={pct}
+                                    type="button"
+                                    disabled={!isAdmin || isTrialExpired}
+                                    onClick={() =>
+                                      handleToggleDeepRule(
+                                        selectedRoleKey,
+                                        "maxDiscountPercent",
+                                        pct,
+                                        "Max Discount Cap"
+                                      )
+                                    }
+                                    className={cn(
+                                      "px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition-colors",
+                                      activeDeepRules.maxDiscountPercent === pct
+                                        ? "bg-indigo-600 text-white"
+                                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                                    )}
+                                  >
+                                    {pct}%
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            {/* Allow Price Override */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Price Override (रेट बदलने की अनुमति)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can modify unit selling price during checkout
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canEditPrice}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canEditPrice",
+                                    val,
+                                    "Price Override"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Freebies/Gifted */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Allow Free/Gifted Items (फ्री आइटम)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can issue promotional free samples or gifts
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canGiveFreebie}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canGiveFreebie",
+                                    val,
+                                    "Allow Free Items"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Void Bill */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Allow Void Bill (बिल रद्द करने की अनुमति)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can cancel printed bills or void invoices
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canVoidBill}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canVoidBill",
+                                    val,
+                                    "Void Bill"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Udhaar Billing */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Allow Udhaar Billing (उधार बिलिंग)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can checkout unpaid orders as customer credit
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canAllowUdhaar}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canAllowUdhaar",
+                                    val,
+                                    "Allow Udhaar"
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Deep Controls for Inventory */}
+                        {isInventoryModule && (
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                            {/* Hide Cost Price */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Hide Cost Price (खरीद मूल्य छुपाएं)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Hide supplier buy rates & profit margins
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.hideCostPrice}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "hideCostPrice",
+                                    val,
+                                    "Hide Cost Price"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Adjust Stock */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Adjust Stock (स्टॉक सुधार की अनुमति)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can manually correct stock counts
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canAdjustStock}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canAdjustStock",
+                                    val,
+                                    "Adjust Stock"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Record Wastage */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Record Wastage (नुकसान दर्ज करें)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can log expired or damaged stock entries
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canRecordWastage}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canRecordWastage",
+                                    val,
+                                    "Record Wastage"
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Deep Controls for Customer Directory */}
+                        {isCustomerModule && (
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                            {/* Mask Customer Phone */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Mask Phone (फोन नंबर छुपाएं)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Protect customer numbers (e.g. 98765*****)
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.maskCustomerPhone}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "maskCustomerPhone",
+                                    val,
+                                    "Mask Customer Phone"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Restrict Customer Export */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Disable CSV Export (डेटा डाउनलोड बंद)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Stop bulk exporting client directory to CSV
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.restrictCustomerExport}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "restrictCustomerExport",
+                                    val,
+                                    "Disable CSV Export"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Allow Waiving Udhaar */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Waive Udhaar (उधार माफ़ करने की अनुमति)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Can write-off balance or grant bad-debt waiver
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.canWaiveUdhaar}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "canWaiveUdhaar",
+                                    val,
+                                    "Waive Udhaar"
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Deep Controls for Cashbook & Accounting */}
+                        {isCashbookModule && (
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                            {/* Hide Daily Revenue */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Hide Revenue (दिन का गल्ला छुपाएं)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Hide total net cash in hand from staff
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.hideDailyRevenue}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "hideDailyRevenue",
+                                    val,
+                                    "Hide Daily Revenue"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Hide Profit Margin */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Hide Profit (मुनाफ़ा और मार्जिन छुपाएं)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Mask business profitability figures
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.hideProfitMargin}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "hideProfitMargin",
+                                    val,
+                                    "Hide Profit Margin"
+                                  )
+                                }
+                              />
+                            </div>
+
+                            {/* Prevent Cashbook Delete */}
+                            <div className="flex items-start justify-between gap-2 p-2.5 bg-white rounded-lg border border-slate-200">
+                              <div>
+                                <span className="font-semibold text-slate-900 block">
+                                  Prevent Delete (कैशबुक डिलीट बंद)
+                                </span>
+                                <span className="text-[11px] text-slate-500 block">
+                                  Block deleting cash transactions
+                                </span>
+                              </div>
+                              <Switch
+                                checked={activeDeepRules.restrictCashbookDelete}
+                                disabled={!isAdmin || isTrialExpired}
+                                onCheckedChange={(val) =>
+                                  handleToggleDeepRule(
+                                    selectedRoleKey,
+                                    "restrictCashbookDelete",
+                                    val,
+                                    "Prevent Cashbook Delete"
+                                  )
+                                }
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+
+        {/* VIEW 2: ALL-ROLES MASTER MATRIX (TABLE GRID) */}
+        {viewMode === "matrix" && (
+          <div className="overflow-x-auto scrollbar-hide">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                  <th className="py-3.5 px-4 sm:px-6 min-w-[240px] sticky left-0 bg-slate-50 z-20 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.08)]">
+                    Business Module
+                  </th>
+                  {roleColumns.map((col) => (
+                    <th
+                      key={col.key}
+                      className="py-3 px-3 text-center whitespace-nowrap min-w-[140px]"
+                    >
+                      <div className="flex flex-col items-center">
+                        <span className="text-slate-900 font-bold">
+                          {col.label}
+                        </span>
+                        <div className="flex items-center gap-1 mt-0.5">
+                          {col.isAdmin ? (
+                            <span className="text-[10px] text-amber-600 font-medium">
+                              👑 Super Admin
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedRoleKey(col.key);
+                                setViewMode("inspector");
+                              }}
+                              className="text-[10px] text-indigo-600 hover:text-indigo-800 hover:underline"
+                            >
+                              Inspect Deep Rules →
+                            </button>
                           )}
                         </div>
                       </div>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-slate-700">
+                {filteredRules.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={roleColumns.length + 1}
+                      className="py-8 text-center text-slate-500 text-xs"
+                    >
+                      No modules match &quot;{moduleSearch}&quot;
                     </td>
-
-                    {roleColumns.map((col) => {
-                      const hasAccess = resolveEffectivePermission(
-                        savedMatrix,
-                        rule.module,
-                        col.key
-                      );
-                      const isLocked = isRbacRoleLocked(rule.module, col.key);
-                      const isDisabled = isLocked || !isAdmin || isTrialExpired;
-
-                      return (
-                        <td key={col.key} className="py-2.5 px-3 text-center">
-                          <button
-                            type="button"
-                            role="checkbox"
-                            aria-checked={hasAccess}
-                            disabled={isDisabled}
-                            onClick={() =>
-                              handleTogglePermission(rule.module, col.key, col.label)
-                            }
-                            title={
-                              isLocked
-                                ? "Admin lockout protection: Cannot be revoked"
-                                : `${col.label}: Click to ${hasAccess ? "Revoke" : "Grant"} access to ${rule.module}`
-                            }
-                            className={cn(
-                              "mx-auto flex h-8 w-8 items-center justify-center rounded-full border-2 transition-all cursor-pointer shadow-xs",
-                              hasAccess
-                                ? "bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700 hover:border-emerald-700 hover:scale-105 active:scale-95"
-                                : "bg-slate-100 border-slate-300 text-slate-500 hover:border-slate-500 hover:bg-slate-200 hover:text-slate-900 hover:scale-105 active:scale-95",
-                              isLocked &&
-                                "cursor-not-allowed bg-emerald-700 border-emerald-800 text-white opacity-95 hover:scale-100 shadow-none",
-                              (!isAdmin || isTrialExpired) &&
-                                !isLocked &&
-                                "cursor-not-allowed opacity-50 hover:scale-100"
-                            )}
-                          >
-                            {hasAccess ? (
-                              <Check className="h-4 w-4 stroke-[3]" />
-                            ) : isLocked ? (
-                              <Lock className="h-3.5 w-3.5 text-white stroke-[2.5]" />
-                            ) : (
-                              <X className="h-4 w-4 stroke-[2.5] text-slate-500" />
-                            )}
-                          </button>
-                        </td>
-                      );
-                    })}
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  filteredRules.map((rule) => (
+                    <tr
+                      key={rule.module}
+                      className="group hover:bg-slate-50/60 transition-colors"
+                    >
+                      <td className="py-3 px-4 sm:px-6 sticky left-0 bg-white group-hover:bg-slate-50/90 z-10 shadow-[2px_0_5px_-2px_rgba(0,0,0,0.06)] transition-colors">
+                        <div className="flex items-start gap-2">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-slate-900">
+                                {rule.module}
+                              </span>
+                              {rule.category && (
+                                <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 font-semibold">
+                                  {rule.category}
+                                </span>
+                              )}
+                            </div>
+                            {rule.description && (
+                              <p className="text-[11px] text-slate-500 leading-normal line-clamp-1">
+                                {rule.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+
+                      {roleColumns.map((col) => {
+                        const currentLevel = resolveAccessLevel(
+                          savedMatrix,
+                          rule.module,
+                          col.key
+                        );
+                        const isLocked = isRbacRoleLocked(rule.module, col.key);
+                        const isDisabled =
+                          isLocked || !isAdmin || isTrialExpired;
+                        const meta = RBAC_ACCESS_LEVELS[currentLevel];
+
+                        return (
+                          <td key={col.key} className="py-2.5 px-3 text-center">
+                            {isLocked ? (
+                              <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-100/80 text-purple-800 text-[11px] font-semibold">
+                                <span>🟣</span>
+                                <span>Full</span>
+                                <Lock className="h-3 w-3 ml-0.5 text-purple-600" />
+                              </div>
+                            ) : (
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <button
+                                    type="button"
+                                    disabled={isDisabled}
+                                    className={cn(
+                                      "inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-semibold transition-all shadow-2xs hover:scale-105 active:scale-95",
+                                      meta.badgeClass,
+                                      isDisabled &&
+                                        "opacity-50 cursor-not-allowed hover:scale-100"
+                                    )}
+                                  >
+                                    <span>{meta.badgeEmoji}</span>
+                                    <span>{meta.label}</span>
+                                    <ChevronDown className="h-3 w-3 opacity-60 ml-0.5" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent
+                                  align="center"
+                                  className="w-48 p-1 rounded-xl shadow-lg border-slate-200"
+                                >
+                                  {(
+                                    ["none", "read", "write", "full"] as const
+                                  ).map((lvl) => {
+                                    const optMeta = RBAC_ACCESS_LEVELS[lvl];
+                                    const isSelected = currentLevel === lvl;
+
+                                    return (
+                                      <DropdownMenuItem
+                                        key={lvl}
+                                        onClick={() =>
+                                          handleSetAccessLevel(
+                                            rule.module,
+                                            col.key,
+                                            lvl,
+                                            col.label
+                                          )
+                                        }
+                                        className={cn(
+                                          "flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer",
+                                          isSelected
+                                            ? "bg-slate-100 text-slate-900 font-semibold"
+                                            : "text-slate-700 hover:bg-slate-50"
+                                        )}
+                                      >
+                                        <div className="flex items-center gap-2">
+                                          <span>{optMeta.badgeEmoji}</span>
+                                          <div>
+                                            <span>{optMeta.label}</span>
+                                            <span className="text-[10px] text-slate-400 block font-normal">
+                                              {optMeta.hindiLabel}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        {isSelected && (
+                                          <Check className="h-3.5 w-3.5 text-slate-900 stroke-[2.5]" />
+                                        )}
+                                      </DropdownMenuItem>
+                                    );
+                                  })}
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            )}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         {/* Matrix Legend & Guidance Bar */}
         <div className="p-3 sm:p-4 bg-slate-50/70 border-t border-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-600">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="inline-flex items-center gap-1.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-600 border-2 border-emerald-600 text-white shadow-xs">
-                <Check className="h-3.5 w-3.5 stroke-[3]" />
-              </span>
-              <span className="text-slate-800 font-semibold">Access Allowed</span>
-            </div>
-            <div className="inline-flex items-center gap-1.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-slate-300 bg-slate-100 text-slate-600 shadow-xs">
-                <X className="h-3.5 w-3.5 stroke-[2.5]" />
-              </span>
-              <span className="text-slate-800 font-semibold">Access Restricted</span>
-            </div>
-            <div className="inline-flex items-center gap-1.5">
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-700 border-2 border-emerald-800 text-white shadow-xs">
-                <Lock className="h-3 w-3 stroke-[2.5]" />
-              </span>
-              <span className="text-slate-800 font-semibold">Admin Protected</span>
-            </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {(["none", "read", "write", "full"] as const).map((lvl) => {
+              const meta = RBAC_ACCESS_LEVELS[lvl];
+              return (
+                <div key={lvl} className="inline-flex items-center gap-1.5">
+                  <span className="text-sm">{meta.badgeEmoji}</span>
+                  <span className="text-slate-800 font-semibold">
+                    {meta.label}
+                  </span>
+                  <span className="text-[10px] text-slate-400 font-normal">
+                    ({meta.hindiLabel})
+                  </span>
+                </div>
+              );
+            })}
           </div>
 
           <div className="flex items-center gap-1 text-[11px] text-slate-500">
             <Info className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
-            <span>Click any circle to instantly grant or revoke module access.</span>
+            <span>Changes auto-save instantly to your business policy.</span>
           </div>
         </div>
       </SectionCard>

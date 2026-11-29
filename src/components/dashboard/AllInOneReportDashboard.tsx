@@ -9,6 +9,8 @@ import {
   Calendar,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Download,
   FileSpreadsheet,
   Filter,
@@ -147,6 +149,12 @@ export function AllInOneReportDashboard({
   const [chartType, setChartType] = useState<"area" | "bar">("area");
   const [activeLedgerTab, setActiveLedgerTab] = useState<ReportLedgerTab>("transactions");
   const [ledgerSearch, setLedgerSearch] = useState("");
+  const [txPage, setTxPage] = useState(1);
+  const [txPageSize, setTxPageSize] = useState(25);
+
+  useEffect(() => {
+    setTxPage(1);
+  }, [ledgerSearch, dateRange, activeLedgerTab]);
 
   const customBounds = useMemo(
     () => ({ startDate: customStartDate, endDate: customEndDate }),
@@ -368,13 +376,22 @@ export function AllInOneReportDashboard({
 
   const queryText = ledgerSearch.trim().toLowerCase();
 
-  const filteredTxRows = useMemo(() => {
-    const base = report.filteredTransactions.slice(0, 40);
-    if (!queryText) return base;
-    return base.filter((t) =>
-      `${t.particulars || ""} ${t.note || ""} ${t.category || ""}`.toLowerCase().includes(queryText)
+  const allFilteredTxRows = useMemo(() => {
+    if (!queryText) return report.filteredTransactions;
+    return report.filteredTransactions.filter((t) =>
+      `${t.particulars || ""} ${t.note || ""} ${t.category || ""} ${t.type || ""} ${t.mode || ""}`
+        .toLowerCase()
+        .includes(queryText)
     );
   }, [report.filteredTransactions, queryText]);
+
+  const totalTxPages = Math.max(1, Math.ceil(allFilteredTxRows.length / txPageSize));
+  const safeTxPage = Math.min(Math.max(1, txPage), totalTxPages);
+
+  const paginatedTxRows = useMemo(() => {
+    const start = (safeTxPage - 1) * txPageSize;
+    return allFilteredTxRows.slice(start, start + txPageSize);
+  }, [allFilteredTxRows, safeTxPage, txPageSize]);
 
   const filteredInventoryRows = useMemo(() => {
     if (!queryText) return report.inventoryRows;
@@ -1480,65 +1497,143 @@ export function AllInOneReportDashboard({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          {activeLedgerTab === "transactions" && (
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
-                  <th className="py-2.5 px-5">Date</th>
-                  <th className="py-2.5 px-4">Particulars</th>
-                  <th className="py-2.5 px-4">Category</th>
-                  <th className="py-2.5 px-4">Type</th>
-                  <th className="py-2.5 px-5 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredTxRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 px-5 text-center text-xs text-slate-500">
-                      No transactions match your filter in this period.{" "}
-                      <Link href="/daily-entries" className="font-semibold text-primary hover:underline">
-                        Open Daily Cashbook →
-                      </Link>
-                    </td>
+        {activeLedgerTab === "transactions" && (
+          <div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="py-2.5 px-5">Date</th>
+                    <th className="py-2.5 px-4">Particulars</th>
+                    <th className="py-2.5 px-4">Category</th>
+                    <th className="py-2.5 px-4">Type</th>
+                    <th className="py-2.5 px-5 text-right">Amount</th>
                   </tr>
-                ) : (
-                  filteredTxRows.map((tx, idx) => {
-                    const d = parseReportDate(tx.date || tx.createdAt);
-                    const isCredit = tx.type === "credit";
-                    return (
-                      <tr key={tx.id || idx} className="hover:bg-slate-50/80">
-                        <td className="py-2.5 px-5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
-                          {d ? format(d, "dd MMM yyyy") : "-"}
-                        </td>
-                        <td className="py-2.5 px-4 font-medium text-slate-900 max-w-xs truncate">
-                          {tx.particulars || tx.note || "Cashbook Entry"}
-                        </td>
-                        <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
-                          {tx.category || "General"}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap text-xs font-semibold">
-                          <span className={isCredit ? "text-emerald-700" : "text-red-700"}>
-                            {isCredit ? "Credit (+)" : "Debit (-)"}
-                          </span>
-                        </td>
-                        <td
-                          className={cn(
-                            "py-2.5 px-5 text-right font-mono tabular-nums font-bold whitespace-nowrap",
-                            isCredit ? "text-emerald-700" : "text-red-700"
-                          )}
-                        >
-                          {isCredit ? "+" : "-"}
-                          {currencySymbol}
-                          {Number(tx.amount || 0).toLocaleString("en-IN")}
-                        </td>
-                      </tr>
-                    );
-                  })
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {allFilteredTxRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 px-5 text-center text-xs text-slate-500">
+                        No transactions match your filter in this period.{" "}
+                        <Link href="/daily-entries" className="font-semibold text-primary hover:underline">
+                          Open Daily Cashbook →
+                        </Link>
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedTxRows.map((tx, idx) => {
+                      const d = parseReportDate(tx.date || tx.createdAt);
+                      const isCredit = tx.type === "credit";
+                      return (
+                        <tr key={tx.id || idx} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-5 font-mono tabular-nums text-xs text-slate-600 whitespace-nowrap">
+                            {d ? format(d, "dd MMM yyyy") : "-"}
+                          </td>
+                          <td className="py-2.5 px-4 font-medium text-slate-900 max-w-xs truncate">
+                            {tx.particulars || tx.note || "Cashbook Entry"}
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">
+                            {tx.category || "General"}
+                          </td>
+                          <td className="py-2.5 px-4 whitespace-nowrap text-xs font-semibold">
+                            <span className={isCredit ? "text-emerald-700" : "text-red-700"}>
+                              {isCredit ? "Credit (+)" : "Debit (-)"}
+                            </span>
+                          </td>
+                          <td
+                            className={cn(
+                              "py-2.5 px-5 text-right font-mono tabular-nums font-bold whitespace-nowrap",
+                              isCredit ? "text-emerald-700" : "text-red-700"
+                            )}
+                          >
+                            {isCredit ? "+" : "-"}
+                            {currencySymbol}
+                            {Number(tx.amount || 0).toLocaleString("en-IN")}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Transactions Pagination Controls */}
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+              <div className="text-slate-600 font-medium tabular-nums flex items-center gap-2">
+                <span>
+                  Showing{" "}
+                  <span className="font-semibold text-slate-900">
+                    {allFilteredTxRows.length === 0 ? 0 : (safeTxPage - 1) * txPageSize + 1}
+                  </span>{" "}
+                  to{" "}
+                  <span className="font-semibold text-slate-900">
+                    {Math.min(safeTxPage * txPageSize, allFilteredTxRows.length)}
+                  </span>{" "}
+                  of{" "}
+                  <span className="font-semibold text-slate-900">
+                    {allFilteredTxRows.length}
+                  </span>{" "}
+                  transactions
+                </span>
+                {allFilteredTxRows.length !== report.filteredTransactions.length && (
+                  <span className="text-[11px] text-slate-400">
+                    (filtered from {report.filteredTransactions.length})
+                  </span>
                 )}
-              </tbody>
-            </table>
-          )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-slate-500 whitespace-nowrap">Rows:</span>
+                  <Select
+                    value={String(txPageSize)}
+                    onValueChange={(val) => {
+                      setTxPageSize(Number(val));
+                      setTxPage(1);
+                    }}
+                  >
+                    <SelectTrigger className="h-8 w-[72px] text-xs font-semibold bg-white border-slate-200 rounded-lg">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="10">10</SelectItem>
+                      <SelectItem value="25">25</SelectItem>
+                      <SelectItem value="50">50</SelectItem>
+                      <SelectItem value="100">100</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 rounded-lg text-xs font-medium border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                    disabled={safeTxPage <= 1}
+                    onClick={() => setTxPage((p) => Math.max(p - 1, 1))}
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5 mr-1" /> Prev
+                  </Button>
+                  <span className="text-xs font-mono tabular-nums font-semibold text-slate-700 px-2">
+                    Page {safeTxPage} of {totalTxPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 px-2.5 rounded-lg text-xs font-medium border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                    disabled={safeTxPage >= totalTxPages}
+                    onClick={() => setTxPage((p) => Math.min(p + 1, totalTxPages))}
+                  >
+                    Next <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
 
           {activeLedgerTab === "inventory" && (
             <table className="w-full text-left border-collapse text-xs sm:text-sm">

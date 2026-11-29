@@ -45,6 +45,7 @@ import {
   Check
 } from "lucide-react";
 import { PageHeader, KpiStatCard, SectionCard, EmptyStatePanel } from "@/components/ui/editorial";
+import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -785,126 +786,14 @@ export default function TaskManagerPage() {
                       {newAssignees.length} selected
                     </span>
                   </div>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-10 w-full rounded-xl border-slate-300 bg-white shadow-xs font-medium text-xs justify-between hover:bg-slate-50"
-                      >
-                        <span className="truncate">
-                          {newAssignees.length === 0
-                            ? "Pick specialists..."
-                            : newAssignees.length === 1
-                            ? businessUsers.find((u: any) => u.id === newAssignees[0])?.name || "1 Specialist"
-                            : `${newAssignees.length} Specialists Selected`}
-                        </span>
-                        <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0 ml-1" />
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-64 p-0 rounded-2xl border-slate-200 shadow-xl overflow-hidden" align="start">
-                      <div className="p-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                        <span className="text-xs font-bold text-slate-800">Select Specialists</span>
-                        <div className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-5 text-[10px] px-1.5 text-slate-600 hover:text-slate-900"
-                            onClick={() => setNewAssignees(businessUsers.map((u: any) => u.id))}
-                          >
-                            All
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            className="h-5 text-[10px] px-1.5 text-rose-600 hover:text-rose-700"
-                            onClick={() => setNewAssignees([])}
-                          >
-                            Clear
-                          </Button>
-                        </div>
-                      </div>
-                      <ScrollArea className="max-h-48 p-1.5">
-                        <div className="space-y-1">
-                          {businessUsers.length === 0 ? (
-                            <p className="p-2 text-xs text-slate-400 text-center">No specialists found.</p>
-                          ) : (
-                            businessUsers.map((u: any) => {
-                              const isSelected = newAssignees.includes(u.id);
-                              return (
-                                <div
-                                  key={u.id}
-                                  role="button"
-                                  tabIndex={0}
-                                  onClick={() => {
-                                    setNewAssignees((prev) =>
-                                      prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
-                                    );
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Enter" || e.key === " ") {
-                                      e.preventDefault();
-                                      setNewAssignees((prev) =>
-                                        prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
-                                      );
-                                    }
-                                  }}
-                                  className={cn(
-                                    "flex items-center gap-2 p-1.5 rounded-lg text-left cursor-pointer transition-colors text-xs",
-                                    isSelected ? "bg-slate-100 text-slate-900 font-semibold" : "hover:bg-slate-50 text-slate-700"
-                                  )}
-                                >
-                                  <Checkbox
-                                    checked={isSelected}
-                                    onCheckedChange={() => {
-                                      setNewAssignees((prev) =>
-                                        prev.includes(u.id) ? prev.filter((id) => id !== u.id) : [...prev, u.id]
-                                      );
-                                    }}
-                                    className="rounded"
-                                  />
-                                  <div className="min-w-0 flex-1 truncate">
-                                    <p className="truncate leading-tight">{u.name}</p>
-                                    <p className="text-[10px] text-slate-500 font-normal leading-tight">{u.role || "Staff"}</p>
-                                  </div>
-                                  {isSelected && <Check className="h-3 w-3 text-slate-900 shrink-0" />}
-                                </div>
-                              );
-                            })
-                          )}
-                        </div>
-                      </ScrollArea>
-                    </PopoverContent>
-                  </Popover>
-
-                  {newAssignees.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-1 max-h-16 overflow-y-auto">
-                      {newAssignees.map((uid) => {
-                        const member = businessUsers.find((u: any) => u.id === uid);
-                        return (
-                          <Badge
-                            key={uid}
-                            variant="outline"
-                            className="text-[10px] font-medium bg-slate-50 border-slate-200 text-slate-700 gap-1 px-1.5 py-0.5 rounded"
-                          >
-                            <span className="truncate max-w-[80px]">{member?.name || "Staff"}</span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setNewAssignees((prev) => prev.filter((id) => id !== uid));
-                              }}
-                              className="text-slate-400 hover:text-rose-600 ml-0.5"
-                            >
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          </Badge>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <TeamAssigneeSelect
+                    businessId={businessId}
+                    initialMembers={businessUsers}
+                    selectedIds={newAssignees}
+                    onChange={setNewAssignees}
+                    placeholder="Pick specialists..."
+                    mode="multiple"
+                  />
                 </div>
                 <div className="space-y-1.5 text-left">
                   <Label className="text-xs font-semibold text-slate-700">Link Project</Label>

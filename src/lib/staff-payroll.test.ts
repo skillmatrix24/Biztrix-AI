@@ -30,6 +30,14 @@ import {
   isRbacRoleLocked,
   resolveEffectivePermission,
   updateRbacPermission,
+  resolveAccessLevel,
+  canWriteModule,
+  canDeleteModule,
+  updateRbacAccessLevel,
+  DEFAULT_DEEP_RULES,
+  resolveDeepRules,
+  updateRbacDeepRule,
+  RBAC_ACCESS_LEVELS,
 } from "./staff-payroll";
 
 test("planAttendanceAction: clicking + Save on an already Present member updates instead of deleting", () => {
@@ -500,4 +508,55 @@ test("RBAC matrix resolution: default fallbacks, admin lockout protection, and m
     true
   );
 });
+
+test("4-way granular access levels and Petpooja-style deep action rules", () => {
+  // Metadata validation
+  assert.equal(RBAC_ACCESS_LEVELS.none.badgeEmoji, "🔴");
+  assert.equal(RBAC_ACCESS_LEVELS.read.badgeEmoji, "🔵");
+  assert.equal(RBAC_ACCESS_LEVELS.write.badgeEmoji, "🟢");
+  assert.equal(RBAC_ACCESS_LEVELS.full.badgeEmoji, "🟣");
+
+  // Default level resolution
+  assert.equal(resolveAccessLevel(null, "Billing (POS) & Invoice Checkout", "admin"), "full");
+  assert.equal(resolveAccessLevel(null, "Billing (POS) & Invoice Checkout", "manager"), "full");
+  assert.equal(resolveAccessLevel(null, "Billing (POS) & Invoice Checkout", "staff"), "write");
+  assert.equal(resolveAccessLevel(null, "Accounting, Ledgers & Cashbook", "accountant"), "full");
+  assert.equal(resolveAccessLevel(null, "Inventory & Stock Adjustments", "storekeeper"), "full");
+  assert.equal(resolveAccessLevel(null, "OS Settings & Role Configuration", "staff"), "none");
+
+  // canWriteModule and canDeleteModule
+  assert.equal(canWriteModule(null, "Billing (POS) & Invoice Checkout", "staff"), true);
+  assert.equal(canDeleteModule(null, "Billing (POS) & Invoice Checkout", "staff"), false);
+  assert.equal(canDeleteModule(null, "Billing (POS) & Invoice Checkout", "admin"), true);
+
+  // Updating granular access level
+  const custom1 = updateRbacAccessLevel(null, "Billing (POS) & Invoice Checkout", "staff", "read");
+  assert.equal(resolveAccessLevel(custom1, "Billing (POS) & Invoice Checkout", "staff"), "read");
+  assert.equal(canWriteModule(custom1, "Billing (POS) & Invoice Checkout", "staff"), false);
+  assert.equal(resolveEffectivePermission(custom1, "Billing (POS) & Invoice Checkout", "staff"), true);
+
+  // Setting to none completely restricts
+  const custom2 = updateRbacAccessLevel(custom1, "Billing (POS) & Invoice Checkout", "staff", "none");
+  assert.equal(resolveAccessLevel(custom2, "Billing (POS) & Invoice Checkout", "staff"), "none");
+  assert.equal(resolveEffectivePermission(custom2, "Billing (POS) & Invoice Checkout", "staff"), false);
+
+  // Deep rules defaults
+  const staffRules = resolveDeepRules(null, "staff");
+  assert.equal(staffRules.hideCostPrice, true);
+  assert.equal(staffRules.maskCustomerPhone, true);
+  assert.equal(staffRules.restrictCustomerExport, true);
+  assert.equal(staffRules.maxDiscountPercent, 5);
+
+  const managerRules = resolveDeepRules(null, "manager");
+  assert.equal(managerRules.hideCostPrice, false);
+  assert.equal(managerRules.maskCustomerPhone, false);
+  assert.equal(managerRules.canVoidBill, true);
+
+  // Overriding deep rules
+  const updatedRules = updateRbacDeepRule(null, "staff", "maxDiscountPercent", 12);
+  const resolvedCustomStaff = resolveDeepRules(updatedRules, "staff");
+  assert.equal(resolvedCustomStaff.maxDiscountPercent, 12);
+  assert.equal(resolvedCustomStaff.hideCostPrice, true); // untouched fields keep defaults
+});
+
 

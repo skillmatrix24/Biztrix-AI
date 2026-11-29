@@ -22,6 +22,7 @@ import {
   DollarSign,
   ArrowUpRight,
   ArrowDownLeft,
+  ShoppingBag,
   Info
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ import { calculateGst } from "@/lib/gst-logic";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota, isCreatedInCurrentMonth } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
+import { resolveTenantCashbookTypes, isDebitOrPurchaseEntry } from "@/lib/cashbook-types";
 
 const FALLBACK_CATEGORIES = ["Sales", "Expense", "Rent", "Salary", "Purchase", "Utility", "Other"];
 const DEFAULT_UNITS = ["pcs", "kg", "box", "packet", "unit", "litre", "meter"];
@@ -57,6 +59,7 @@ type DraftEntry = {
   amount: number; 
   category: string; 
   addedBy: string; 
+  purchasedBy?: string;
   vendorName?: string; 
   remark: string; 
   paymentMethod: string;
@@ -111,7 +114,10 @@ export default function BatchEntryPage() {
   
   const dynamicUnits = business?.baseUnits || DEFAULT_UNITS;
   const dynamicCategories = business?.cashbookCategories || FALLBACK_CATEGORIES;
-  const cashbookTypes: Array<string | { name: string; impact?: string }> = business?.cashbookTypes || ["Credit", "Debit"];
+  const cashbookTypes = useMemo(
+    () => resolveTenantCashbookTypes(business?.cashbookTypes),
+    [business?.cashbookTypes]
+  );
   const paymentMethods = business?.paymentModes || ["Cash", "UPI", "Card", "Bank Transfer"];
   const currencySymbol = business?.currencySymbol || business?.currency || '₹';
 
@@ -137,6 +143,7 @@ export default function BatchEntryPage() {
       amount: 0, 
       category: dynamicCategories[0] || 'Sales', 
       addedBy: '', 
+      purchasedBy: '',
       remark: '', 
       paymentMethod: paymentMethods[0] || 'Cash' 
     }
@@ -189,6 +196,7 @@ export default function BatchEntryPage() {
       amount: 0, 
       category: dynamicCategories[0] || 'Sales', 
       addedBy: userProfile?.name || '', 
+      purchasedBy: '',
       remark: '', 
       paymentMethod: paymentMethods[0] || 'Cash',
       staffId: ''
@@ -200,6 +208,7 @@ export default function BatchEntryPage() {
     const duplicated: DraftEntry = {
       ...entry,
       id: Date.now().toString(),
+      purchasedBy: entry.purchasedBy || '',
       remark: entry.remark ? `${entry.remark} (Copy)` : ''
     };
     setDraftEntries(prev => [...prev, duplicated]);
@@ -304,6 +313,7 @@ export default function BatchEntryPage() {
 
           transaction.set(doc(entriesRef), {
             ...entry,
+            purchasedBy: entry.purchasedBy || "",
             ...gstResult,
             businessId,
             date: commonDate || new Date().toISOString().split('T')[0],
@@ -354,24 +364,28 @@ export default function BatchEntryPage() {
   };
 
   const getTypeStyle = (type: EntryType) => {
-    const t = type.toLowerCase();
+    const t = (type || "").toLowerCase();
     
     // Find the cashbook type object if it exists
     const cashbookType = (cashbookTypes as any[]).find(ct => (typeof ct === 'string' ? ct.toLowerCase() : ct.name.toLowerCase()) === t);
     
     // If a custom color is defined, use it
     if (cashbookType && typeof cashbookType !== 'string' && cashbookType.color) {
-        const colorConfig = JSON.parse(cashbookType.color);
-        return { badge: colorConfig.badge, dot: colorConfig.dot, label: type, accentBorder: colorConfig.border };
+      try {
+        const colorConfig = typeof cashbookType.color === 'string' ? JSON.parse(cashbookType.color) : cashbookType.color;
+        if (colorConfig?.badge) {
+          return { badge: colorConfig.badge, dot: colorConfig.dot, label: type, accentBorder: colorConfig.border };
+        }
+      } catch (err) {
+        // Fallback to default styles
+      }
     }
 
     // Hardcoded mappings for defaults
-    if (!cashbookType) {
-        if (t === 'credit') return { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Credit (+)', accentBorder: 'border-l-emerald-500' };
-        if (t === 'debit') return { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500', label: 'Debit (-)', accentBorder: 'border-l-rose-500' };
-        if (t === 'nc') return { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500', label: 'NC (Free)', accentBorder: 'border-l-amber-500' };
-        if (t === 'due') return { badge: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500', label: 'Due Pay', accentBorder: 'border-l-blue-500' };
-    }
+    if (t === 'credit') return { badge: 'bg-emerald-50 text-emerald-700 border-emerald-200', dot: 'bg-emerald-500', label: 'Credit (+)', accentBorder: 'border-l-emerald-500' };
+    if (t === 'debit') return { badge: 'bg-rose-50 text-rose-700 border-rose-200', dot: 'bg-rose-500', label: 'Debit (-)', accentBorder: 'border-l-rose-500' };
+    if (t === 'nc') return { badge: 'bg-amber-50 text-amber-700 border-amber-200', dot: 'bg-amber-500', label: 'NC (Free)', accentBorder: 'border-l-amber-500' };
+    if (t === 'due') return { badge: 'bg-blue-50 text-blue-700 border-blue-200', dot: 'bg-blue-500', label: 'Due Pay', accentBorder: 'border-l-blue-500' };
 
     // Color pool for everything else
     const colorPool = [
@@ -507,6 +521,7 @@ export default function BatchEntryPage() {
                 p.toLowerCase().includes(searchVal.toLowerCase())
               );
               const isSearchOpen = activeSearchRowId === entry.id && searchVal.length > 0;
+              const isDebitOrPurchase = isDebitOrPurchaseEntry(entry.type, entry.category, cashbookTypes);
 
               return (
                 <div 
@@ -784,8 +799,11 @@ export default function BatchEntryPage() {
                       </div>
                     </div>
 
-                    {/* Row 3: Category, Payment Mode, Staff, Remark */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {/* Row 3: Category, Payment Mode, Added By, Purchased By (Debit), Remark */}
+                    <div className={cn(
+                      "grid grid-cols-1 sm:grid-cols-2 gap-3",
+                      isDebitOrPurchase ? "lg:grid-cols-5" : "lg:grid-cols-4"
+                    )}>
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-slate-600 flex items-center gap-1">
                           <Tag className="h-3 w-3 text-slate-400" /> Category
@@ -876,6 +894,38 @@ export default function BatchEntryPage() {
                         </Select>
                       </div>
 
+                      {isDebitOrPurchase && (
+                        <div className="space-y-1.5 animate-in fade-in-50 duration-200">
+                          <Label className="text-xs font-semibold text-amber-800 flex items-center gap-1">
+                            <ShoppingBag className="h-3 w-3 text-amber-600" /> Purchased By (स्टाफ/खरीददार)
+                          </Label>
+                          <Select 
+                            value={entry.purchasedBy || "none"} 
+                            onValueChange={(v) => updateRow(entry.id, 'purchasedBy', v === "none" ? "" : v)}
+                          >
+                            <SelectTrigger className="h-10 text-xs sm:text-sm rounded-xl bg-amber-50/60 border-amber-300 text-slate-900 focus-visible:ring-amber-500">
+                              <SelectValue placeholder="किसने खरीदा..." />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-64 rounded-xl">
+                              <SelectItem value="none" className="text-xs text-slate-400">None / Self (खुद खरीदा)</SelectItem>
+                              <SelectItem value="Owner" className="text-xs font-medium">Owner / Admin</SelectItem>
+                              {(staffList || []).map((s: any) => (
+                                <SelectItem key={s.id} value={s.name || s.email} className="text-xs font-medium">
+                                  {s.name || s.email} {s.role ? `[${s.role}]` : ''}
+                                </SelectItem>
+                              ))}
+                              <SelectSeparator />
+                              <div 
+                                className="px-2 py-2 text-xs font-semibold text-primary hover:bg-slate-50 cursor-pointer flex items-center gap-2" 
+                                onClick={() => router.push('/settings?tab=team')}
+                              >
+                                <Settings className="h-3 w-3" /> Manage Staff Members
+                              </div>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
+
                       <div className="space-y-1.5">
                         <Label className="text-xs font-semibold text-slate-600 flex items-center gap-1">
                           <FileText className="h-3 w-3 text-slate-400" /> Remark / Note
@@ -913,7 +963,8 @@ export default function BatchEntryPage() {
                     <th className="p-3 w-28 text-right">Total ({currencySymbol})</th>
                     <th className="p-3 w-32">Category</th>
                     <th className="p-3 w-32">Payment</th>
-                    <th className="p-3 w-32">Staff</th>
+                    <th className="p-3 w-32">Added By</th>
+                    <th className="p-3 w-36">Purchased By</th>
                     <th className="p-3 min-w-[150px]">Remark</th>
                     <th className="p-3 w-20 text-center">Actions</th>
                   </tr>
@@ -925,6 +976,7 @@ export default function BatchEntryPage() {
                       p.toLowerCase().includes(searchVal.toLowerCase())
                     );
                     const isSearchOpen = activeSearchRowId === entry.id && searchVal.length > 0;
+                    const isDebitOrPurchase = isDebitOrPurchaseEntry(entry.type, entry.category, cashbookTypes);
 
                     return (
                       <tr key={entry.id} className="bg-white hover:bg-slate-50/70 transition-colors">
@@ -1152,6 +1204,29 @@ export default function BatchEntryPage() {
                               </div>
                             </SelectContent>
                           </Select>
+                        </td>
+                        <td className="p-2.5">
+                          {isDebitOrPurchase ? (
+                            <Select 
+                              value={entry.purchasedBy || "none"} 
+                              onValueChange={(v) => updateRow(entry.id, 'purchasedBy', v === "none" ? "" : v)}
+                            >
+                              <SelectTrigger className="h-9 text-xs rounded-lg bg-amber-50/60 border-amber-300 text-slate-900">
+                                <SelectValue placeholder="Purchaser..." />
+                              </SelectTrigger>
+                              <SelectContent className="max-h-60 rounded-xl">
+                                <SelectItem value="none" className="text-xs text-slate-400">None / Self</SelectItem>
+                                <SelectItem value="Owner" className="text-xs font-medium">Owner</SelectItem>
+                                {(staffList || []).map((s: any) => (
+                                  <SelectItem key={s.id} value={s.name || s.email} className="text-xs font-medium">
+                                    {s.name || s.email}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <span className="text-xs text-slate-300 block text-center">—</span>
+                          )}
                         </td>
                         <td className="p-2.5">
                           <Input 

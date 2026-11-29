@@ -117,7 +117,8 @@ import {
   useMemoFirebase, 
   useUser, 
   useDoc,
-  commitBatchNonBlocking
+  commitBatchNonBlocking,
+  updateDocumentNonBlocking
 } from "@/firebase";
 import { collection, doc, query, limit, orderBy, writeBatch, serverTimestamp } from "firebase/firestore";
 import Link from "next/link";
@@ -138,7 +139,12 @@ import {
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
-import { isStaffAdminRole, resolveEffectivePermission } from "@/lib/staff-payroll";
+import {
+  isStaffAdminRole,
+  resolveEffectivePermission,
+  resolveAccessLevel,
+  resolveDeepRules,
+} from "@/lib/staff-payroll";
 import { PageHeader, KpiStatCard, SectionCard } from "@/components/ui/editorial";
 
 const INDIAN_STATES = [
@@ -258,30 +264,190 @@ export default function CustomersPage() {
     return map;
   }, [ordersList]);
 
+  // Memberships query for loyalty & gifted complimentary status tracking
+  const membershipsQuery = useMemoFirebase(() => 
+    businessId ? collection(firestore, 'businesses', businessId, 'memberships') : null,
+    [firestore, businessId]
+  );
+  const { data: rawMemberships } = useCollection<any>(membershipsQuery);
+  const memberships = useMemo(() => (Array.isArray(rawMemberships) ? rawMemberships : []), [rawMemberships]);
+
+  const membershipByCustomerId = useMemo(() => {
+    const map = new Map<string, any>();
+    memberships.forEach((m: any) => {
+      if (m.customerId) map.set(m.customerId, m);
+    });
+    return map;
+  }, [memberships]);
+
+  const customersWithUdhaar = useMemo(() => {
+    return customerList.filter((c) => Number(c.creditBalance || 0) > 0);
+  }, [customerList]);
+
+  const totalOutstandingUdhaar = useMemo(() => {
+    return customersWithUdhaar.reduce((sum, c) => sum + Number(c.creditBalance || 0), 0);
+  }, [customersWithUdhaar]);
+
+  const giftedCustomersWithDues = useMemo(() => {
+    return customerList.filter((c) => {
+      if (Number(c.creditBalance || 0) <= 0) return false;
+      const mem = membershipByCustomerId.get(c.id);
+      if (!mem) return false;
+      const regType = String(mem.registrationType || '').toLowerCase();
+      return Boolean(mem.isGift) || regType === 'gifted' || String(mem.type || '').toLowerCase() === 'gift';
+    });
+  }, [customerList, membershipByCustomerId]);
+
+  const totalGiftedUdhaar = useMemo(() => {
+    return giftedCustomersWithDues.reduce((sum, c) => sum + Number(c.creditBalance || 0), 0);
+  }, [giftedCustomersWithDues]);
+
   // Filter & Search States
   const [searchTerm, setSearchTerm] = useState("");
   const [classificationFilter, setClassificationFilter] = useState("all");
   const [spendingFilter, setSpendingFilter] = useState("all"); // 'all' | 'spenders' | 'high' (>= 5000)
   const [ordersFilter, setOrdersFilter] = useState("all"); // 'all' | 'repeat' (>=2) | 'one_time' (1) | 'no_orders' (0)
   const [statusFilter, setStatusFilter] = useState("all"); // 'all' | 'active' | 'archived'
-  const [sortBy, setSortBy] = useState("recent"); // 'recent' | 'name' | 'orders_high' | 'spending_high'
+  const [udhaarFilter, setUdhaarFilter] = useState<"all" | "with_udhaar" | "gifted_dues" | "settled">("all");
+  const [sortBy, setSortBy] = useState("recent"); // 'recent' | 'name' | 'orders_high' | 'spending_high' | 'udhaar_high'
   const [pageSize, setPageSize] = useState(15);
   const [currentPage, setCurrentPage] = useState(1);
+  const [isClearingDues, setIsClearingDues] = useState(false);
+
+  const handleClearGiftDues = async (onlyGifted = false) => {
+    if (!businessId || !user?.uid) return;
+    const targetList = onlyGifted && giftedCustomersWithDues.length > 0 
+      ? giftedCustomersWithDues 
+      : customersWithUdhaar;
+
+    if (targetList.length === 0) {
+      toast({ title: "No Pending Dues", description: "No customer accounts have pending dues." });
+      return;
+    }
+
+    if (!deepRules.canWaiveUdhaar) {
+      toast({
+        variant: "destructive",
+        title: "Permission Restricted",
+        description: "Waiving customer udhaar dues is restricted for your role. Contact business admin.",
+      });
+      return;
+    }
+
+    setIsClearingDues(true);
+    try {
+      let batch = writeBatch(firestore);
+      let ops = 0;
+      for (const c of targetList) {
+        const docRef = doc(firestore, "businesses", businessId, "customers", c.id);
+        batch.update(docRef, {
+          creditBalance: 0,
+          updatedAt: serverTimestamp(),
+          updatedBy: user.uid,
+          lastSettlementNote: "Complimentary / Gifted Membership Waived (₹0 Due)",
+        });
+        ops++;
+        if (ops >= 300) {
+          await commitBatchNonBlocking(batch);
+          batch = writeBatch(firestore);
+          ops = 0;
+        }
+      }
+      if (ops > 0) {
+        await commitBatchNonBlocking(batch);
+      }
+      toast({
+        title: "Udhaar Cleared",
+        description: `Successfully waived pending dues for ${targetList.length} customer(s). Outstanding Udhaar is now ₹0.`,
+      });
+    } catch (e: any) {
+      console.error(e);
+      toast({
+        variant: "destructive",
+        title: "Settlement Error",
+        description: e.message || "Failed to clear pending dues.",
+      });
+    } finally {
+      setIsClearingDues(false);
+    }
+  };
+
+  const handleClearSingleCustomerDue = async (customerId: string, customerName: string) => {
+    if (!businessId || !user?.uid) return;
+    if (!deepRules.canWaiveUdhaar) {
+      toast({
+        variant: "destructive",
+        title: "Permission Restricted",
+        description: "Waiving customer udhaar dues is restricted for your role. Contact business admin.",
+      });
+      return;
+    }
+    try {
+      const docRef = doc(firestore, "businesses", businessId, "customers", customerId);
+      await updateDocumentNonBlocking(docRef, {
+        creditBalance: 0,
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+        lastSettlementNote: "Udhaar Waived / Settled to ₹0",
+      });
+      toast({
+        title: "Udhaar Cleared",
+        description: `Pending balance for ${customerName} set to ₹0.`,
+      });
+      if (selectedCustomer?.id === customerId) {
+        setSelectedCustomer((prev: any) => prev ? { ...prev, creditBalance: 0 } : null);
+      }
+    } catch (e: any) {
+      toast({
+        variant: "destructive",
+        title: "Error",
+        description: e.message || "Could not clear customer balance.",
+      });
+    }
+  };
 
   // OS Role Manager Permission Check ("Customer & Vendor Directories" module)
   const userRole = (userProfile?.role || "staff").trim().toLowerCase();
   const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
   const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
   const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
+  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
 
-  const canEditCustomers = useMemo(() => {
-    if (isPlatformOwner || isBusinessOwner || isStaffAdmin) return true;
-    return resolveEffectivePermission(
+  const customerAccessLevel = useMemo(() => {
+    if (isPrivileged) return "full";
+    return resolveAccessLevel(
       business?.rbacMatrix,
       "Customer & Vendor Directories",
       userRole
     );
-  }, [isPlatformOwner, isBusinessOwner, isStaffAdmin, business?.rbacMatrix, userRole]);
+  }, [isPrivileged, business?.rbacMatrix, userRole]);
+
+  const canEditCustomers = customerAccessLevel === "write" || customerAccessLevel === "full";
+  const canDeleteCustomers = customerAccessLevel === "full";
+
+  const deepRules = useMemo(() => {
+    if (isPrivileged) {
+      return {
+        maskCustomerPhone: false,
+        restrictCustomerExport: false,
+        canWaiveUdhaar: true,
+      };
+    }
+    return resolveDeepRules(business?.rbacDeepRules, userRole);
+  }, [isPrivileged, business?.rbacDeepRules, userRole]);
+
+  const formatDisplayPhone = (phone?: string) => {
+    if (!phone) return "-";
+    if (!deepRules.maskCustomerPhone) return phone;
+    const clean = phone.trim();
+    if (clean.length >= 10) {
+      return `${clean.slice(0, 4)}••••${clean.slice(-2)}`;
+    }
+    if (clean.length >= 6) {
+      return `${clean.slice(0, 3)}••••`;
+    }
+    return "••••••••";
+  };
 
   // Drawer & Modal States
   const [selectedCustomer, setSelectedCustomer] = useState<any>(null);
@@ -377,6 +543,16 @@ export default function CustomersPage() {
         if (ordersFilter === "one_time" && metrics.totalOrders !== 1) return false;
         if (ordersFilter === "no_orders" && metrics.totalOrders > 0) return false;
 
+        // Udhaar / Dues filter
+        const rawBal = Number(c.creditBalance || 0);
+        if (udhaarFilter === "with_udhaar" && rawBal <= 0) return false;
+        if (udhaarFilter === "settled" && rawBal > 0) return false;
+        if (udhaarFilter === "gifted_dues") {
+          const mem = membershipByCustomerId.get(c.id);
+          const isGift = mem && (Boolean(mem.isGift) || String(mem.registrationType || '').toLowerCase() === 'gifted' || String(mem.type || '').toLowerCase() === 'gift');
+          if (!isGift || rawBal <= 0) return false;
+        }
+
         return true;
       })
       .sort((a, b) => {
@@ -389,6 +565,8 @@ export default function CustomersPage() {
           return metricsB.totalOrders - metricsA.totalOrders;
         } else if (sortBy === "spending_high") {
           return metricsB.totalSpent - metricsA.totalSpent;
+        } else if (sortBy === "udhaar_high") {
+          return Number(b.creditBalance || 0) - Number(a.creditBalance || 0);
         } else {
           // Default: recent orders or created date
           const dateA = metricsA.lastOrderDate ? new Date(metricsA.lastOrderDate).getTime() : 0;
@@ -397,7 +575,7 @@ export default function CustomersPage() {
           return (b.id || "").localeCompare(a.id || "");
         }
       });
-  }, [customerList, searchTerm, classificationFilter, spendingFilter, ordersFilter, statusFilter, sortBy, ordersByCustomer]);
+  }, [customerList, searchTerm, classificationFilter, spendingFilter, ordersFilter, statusFilter, udhaarFilter, sortBy, ordersByCustomer, membershipByCustomerId]);
 
   // Overall Statistics Banner
   const registryStats = useMemo(() => {
@@ -623,12 +801,28 @@ export default function CustomersPage() {
 
   const openDeleteConfirm = (e: React.MouseEvent, c: any) => {
     e.stopPropagation();
+    if (!canDeleteCustomers) {
+      toast({
+        variant: "destructive",
+        title: "Delete Restricted",
+        description: "Your role has Read & Write access. Deleting customer records requires Full Access (Admin).",
+      });
+      return;
+    }
     setCustomerToDelete(c);
     setIsDeleteAlertOpen(true);
   };
 
   const confirmDelete = () => {
     if (!businessId || !customerToDelete || !user?.uid) return;
+    if (!canDeleteCustomers) {
+      toast({
+        variant: "destructive",
+        title: "Delete Restricted",
+        description: "Deleting customer records requires Full Access (Admin).",
+      });
+      return;
+    }
     startFormTransition(async () => {
       const idToken = await user.getIdToken();
       const res = await deleteCustomer({
@@ -655,6 +849,14 @@ export default function CustomersPage() {
   }, [customerQuota.limit, customerList.length]);
 
   const handleExportExcel = () => {
+    if (deepRules.restrictCustomerExport) {
+      toast({
+        variant: "destructive",
+        title: "Export Restricted",
+        description: "Exporting customer directory to Excel/CSV is restricted by administrator policy.",
+      });
+      return;
+    }
     const targetList = filteredCustomers.length > 0 ? filteredCustomers : customerList;
     if (targetList.length === 0) {
       toast({ title: "No Customers to Export", description: "Your customer directory is currently empty." });
@@ -673,6 +875,14 @@ export default function CustomersPage() {
   };
 
   const handleExportCsv = () => {
+    if (deepRules.restrictCustomerExport) {
+      toast({
+        variant: "destructive",
+        title: "Export Restricted",
+        description: "Exporting customer directory to Excel/CSV is restricted by administrator policy.",
+      });
+      return;
+    }
     const targetList = filteredCustomers.length > 0 ? filteredCustomers : customerList;
     if (targetList.length === 0) {
       toast({ title: "No Customers to Export", description: "Your customer directory is currently empty." });
@@ -1181,13 +1391,67 @@ export default function CustomersPage() {
         />
       </div>
 
+      {/* Udhaar Alert & Quick Settlement Banner */}
+      {totalOutstandingUdhaar > 0 && (
+        <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/90 border border-amber-200/90 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4 text-xs text-left">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <div className="h-10 w-10 rounded-xl bg-amber-100 border border-amber-200 flex items-center justify-center shrink-0 text-amber-900 shadow-2xs">
+              <AlertCircle className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-amber-950 text-sm">
+                  {customersWithUdhaar.length} Customer Accounts with Pending Udhaar ({currencySymbol}{totalOutstandingUdhaar.toLocaleString("en-IN")})
+                </span>
+                {giftedCustomersWithDues.length > 0 && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-200/80 text-amber-900 border border-amber-300 text-[11px] font-semibold">
+                    🎁 {giftedCustomersWithDues.length} Gifted Complimentary Cards
+                  </span>
+                )}
+              </div>
+              <p className="text-amber-800 text-xs mt-1 leading-relaxed">
+                {giftedCustomersWithDues.length > 0
+                  ? `These ${giftedCustomersWithDues.length} accounts were gifted complimentary cards (${currencySymbol}${totalGiftedUdhaar.toLocaleString("en-IN")}) which should not be shown as unpaid market debt. You can clear them to ₹0 in 1 click.`
+                  : "Review customer market credit dues and record settlements directly below."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0 w-full sm:w-auto justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setUdhaarFilter(udhaarFilter === "with_udhaar" ? "all" : "with_udhaar");
+                setCurrentPage(1);
+              }}
+              className="h-9 px-3.5 text-xs font-semibold bg-white border-amber-300 text-amber-900 hover:bg-amber-100 rounded-xl shadow-xs"
+            >
+              {udhaarFilter === "with_udhaar" ? "Show All Directory" : `Filter ${customersWithUdhaar.length} Due Accounts`}
+            </Button>
+            <Button
+              size="sm"
+              disabled={isClearingDues}
+              onClick={() => handleClearGiftDues(true)}
+              className="h-9 px-4 text-xs font-semibold bg-amber-950 hover:bg-amber-900 text-white rounded-xl shadow-xs"
+            >
+              {isClearingDues ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 mr-1.5 text-emerald-400" />
+              )}
+              Clear All Gift Dues (Set ₹0)
+            </Button>
+          </div>
+        </div>
+      )}
+
       {/* Main Customers Table Card */}
       <SectionCard bodyClassName="p-0">
         {/* Filters Bar */}
         <div className="p-4 sm:p-5 border-b border-slate-300 bg-slate-50/80">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
             {/* Search */}
-            <div className="lg:col-span-4 relative">
+            <div className="lg:col-span-3 relative">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <Input
                 placeholder="Search name, phone, email, business..."
@@ -1212,6 +1476,27 @@ export default function CustomersPage() {
               </Select>
             </div>
 
+            {/* Udhaar Status Filter */}
+            <div className="lg:col-span-2">
+              <Select value={udhaarFilter} onValueChange={(v: any) => { setUdhaarFilter(v); setCurrentPage(1); }}>
+                <SelectTrigger className="h-10 w-full rounded-xl bg-white border-slate-300 shadow-xs text-xs font-medium text-slate-700">
+                  <SelectValue placeholder="Udhaar Status" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl border-slate-300 shadow-md">
+                  <SelectItem value="all" className="text-xs font-medium">All balances</SelectItem>
+                  <SelectItem value="with_udhaar" className="text-xs font-medium text-rose-700 font-semibold">
+                    With Udhaar ({customersWithUdhaar.length})
+                  </SelectItem>
+                  <SelectItem value="gifted_dues" className="text-xs font-medium text-amber-700 font-semibold">
+                    Gift Card Dues ({giftedCustomersWithDues.length})
+                  </SelectItem>
+                  <SelectItem value="settled" className="text-xs font-medium text-emerald-700">
+                    All Settled (₹0)
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* Spending Filter */}
             <div className="lg:col-span-2">
               <Select value={spendingFilter} onValueChange={(v) => { setSpendingFilter(v); setCurrentPage(1); }}>
@@ -1227,16 +1512,16 @@ export default function CustomersPage() {
             </div>
 
             {/* Orders Count Filter */}
-            <div className="lg:col-span-2">
+            <div className="lg:col-span-1">
               <Select value={ordersFilter} onValueChange={(v) => { setOrdersFilter(v); setCurrentPage(1); }}>
                 <SelectTrigger className="h-10 w-full rounded-xl bg-white border-slate-300 shadow-xs text-xs font-medium text-slate-700">
                   <SelectValue placeholder="Orders" />
                 </SelectTrigger>
                 <SelectContent className="rounded-xl border-slate-300 shadow-md">
-                  <SelectItem value="all" className="text-xs font-medium">All order counts</SelectItem>
-                  <SelectItem value="repeat" className="text-xs font-medium text-indigo-700">Repeat buyers (2+)</SelectItem>
-                  <SelectItem value="one_time" className="text-xs font-medium">One-time (1)</SelectItem>
-                  <SelectItem value="no_orders" className="text-xs font-medium text-slate-500">No orders (0)</SelectItem>
+                  <SelectItem value="all" className="text-xs font-medium">All orders</SelectItem>
+                  <SelectItem value="repeat" className="text-xs font-medium text-indigo-700">Repeat (2+)</SelectItem>
+                  <SelectItem value="one_time" className="text-xs font-medium">1 Order</SelectItem>
+                  <SelectItem value="no_orders" className="text-xs font-medium text-slate-500">0 Orders</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1252,6 +1537,7 @@ export default function CustomersPage() {
                   <SelectItem value="name" className="text-xs font-medium">Name (A–Z)</SelectItem>
                   <SelectItem value="orders_high" className="text-xs font-medium">Orders (High to low)</SelectItem>
                   <SelectItem value="spending_high" className="text-xs font-medium">Spending (High to low)</SelectItem>
+                  <SelectItem value="udhaar_high" className="text-xs font-medium text-rose-700 font-semibold">Udhaar (High to low)</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1268,13 +1554,14 @@ export default function CustomersPage() {
                 <TableHead className="text-center text-xs font-semibold text-slate-600 h-11">Classification</TableHead>
                 <TableHead className="text-center text-xs font-semibold text-slate-600 h-11">Orders</TableHead>
                 <TableHead className="text-right text-xs font-semibold text-slate-600 h-11">Total spending</TableHead>
+                <TableHead className="text-right text-xs font-semibold text-slate-600 h-11">Outstanding Udhaar</TableHead>
                 <TableHead className="text-right pr-6 text-xs font-semibold text-slate-600 h-11 w-32">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {isCustomersLoading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-44 text-center">
+                  <TableCell colSpan={7} className="h-44 text-center">
                     <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2 text-slate-400" />
                     <span className="text-xs font-medium text-slate-500">
                       Loading customer directory...
@@ -1283,7 +1570,7 @@ export default function CustomersPage() {
                 </TableRow>
               ) : paginatedCustomers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-44 text-center text-slate-500 text-sm">
+                  <TableCell colSpan={7} className="h-44 text-center text-slate-500 text-sm">
                     No customers found matching your filter criteria.
                   </TableCell>
                 </TableRow>
@@ -1329,7 +1616,7 @@ export default function CustomersPage() {
                       <TableCell className="text-left">
                         <div className="flex flex-col text-left">
                           <span className="text-xs font-mono tabular-nums font-medium text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
-                            <Phone className="h-3 w-3 text-slate-400" /> {customer.phone}
+                            <Phone className="h-3 w-3 text-slate-400" /> {formatDisplayPhone(customer.phone)}
                           </span>
                           {customer.email && (
                             <span className="text-xs text-slate-500 flex items-center gap-1 truncate max-w-[200px] mt-0.5">
@@ -1379,6 +1666,39 @@ export default function CustomersPage() {
                               {metrics.paidOrders} settled
                             </span>
                           )}
+                        </div>
+                      </TableCell>
+
+                      {/* Outstanding Udhaar */}
+                      <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex flex-col items-end">
+                          {Number(customer.creditBalance || 0) > 0 ? (
+                            <div className="flex items-center gap-1.5 justify-end">
+                              <span className="font-mono tabular-nums font-bold text-rose-700 text-xs">
+                                {currencySymbol}{Number(customer.creditBalance).toLocaleString("en-IN")}
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[10px] font-semibold text-rose-700 border-rose-300 hover:bg-rose-50 rounded-md shrink-0 shadow-2xs"
+                                onClick={() => handleClearSingleCustomerDue(customer.id, customer.name)}
+                                title="Waive / Set Udhaar to ₹0"
+                              >
+                                Clear
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-emerald-700 font-medium flex items-center gap-1">
+                              <CheckCircle2 className="h-3 w-3" /> ₹0 Due
+                            </span>
+                          )}
+                          {(() => {
+                            const mem = membershipByCustomerId.get(customer.id);
+                            const isGift = mem && (Boolean(mem.isGift) || String(mem.registrationType || '').toLowerCase() === 'gifted' || String(mem.type || '').toLowerCase() === 'gift');
+                            return isGift ? (
+                              <span className="text-[10px] text-amber-700 font-medium">🎁 Gifted Card</span>
+                            ) : null;
+                          })()}
                         </div>
                       </TableCell>
 
@@ -1483,7 +1803,7 @@ export default function CustomersPage() {
                       {selectedCustomer.name}
                     </h3>
                     <p className="text-xs text-emerald-400 font-mono tabular-nums font-medium mt-0.5 flex items-center gap-1.5">
-                      <Phone className="h-3 w-3" /> {selectedCustomer.phone}
+                      <Phone className="h-3 w-3" /> {formatDisplayPhone(selectedCustomer.phone)}
                     </p>
                     <div className="flex items-center gap-2 pt-2 flex-wrap">
                       <span className="inline-flex items-center rounded-md bg-white/10 text-white border border-white/15 px-2 py-0.5 text-xs font-medium">
@@ -1500,30 +1820,38 @@ export default function CustomersPage() {
 
                 {/* Direct Action Links */}
                 <div className="flex items-center gap-2 mt-4 pt-3 border-t border-white/10">
-                  <Button
-                    asChild
-                    size="sm"
-                    variant="outline"
-                    className="h-8 bg-white/10 hover:bg-white/20 border-white/15 text-white text-xs font-medium rounded-lg"
-                  >
-                    <a
-                      href={`https://wa.me/${selectedCustomer.phone.replace(/\D/g, '')}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      <SmartphoneNfc className="h-3.5 w-3.5 mr-1.5 text-emerald-400" /> WhatsApp
-                    </a>
-                  </Button>
-                  <Button
-                    asChild
-                    size="sm"
-                    variant="outline"
-                    className="h-8 bg-white/10 hover:bg-white/20 border-white/15 text-white text-xs font-medium rounded-lg"
-                  >
-                    <a href={`tel:${selectedCustomer.phone}`}>
-                      <Phone className="h-3.5 w-3.5 mr-1.5" /> Call
-                    </a>
-                  </Button>
+                  {deepRules.maskCustomerPhone ? (
+                    <span className="text-[11px] text-white/60 italic">
+                      Contact actions protected by business privacy policy
+                    </span>
+                  ) : (
+                    <>
+                      <Button
+                        asChild
+                        size="sm"
+                        variant="outline"
+                        className="h-8 bg-white/10 hover:bg-white/20 border-white/15 text-white text-xs font-medium rounded-lg"
+                      >
+                        <a
+                          href={`https://wa.me/${selectedCustomer.phone.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <SmartphoneNfc className="h-3.5 w-3.5 mr-1.5 text-emerald-400" /> WhatsApp
+                        </a>
+                      </Button>
+                      <Button
+                        asChild
+                        size="sm"
+                        variant="outline"
+                        className="h-8 bg-white/10 hover:bg-white/20 border-white/15 text-white text-xs font-medium rounded-lg"
+                      >
+                        <a href={`tel:${selectedCustomer.phone}`}>
+                          <Phone className="h-3.5 w-3.5 mr-1.5" /> Call
+                        </a>
+                      </Button>
+                    </>
+                  )}
                   {selectedCustomer.email && (
                     <Button
                       asChild
@@ -1537,6 +1865,54 @@ export default function CustomersPage() {
                     </Button>
                   )}
                 </div>
+              </div>
+
+              {/* Financial Udhaar & Settlement Banner in Drawer */}
+              <div className={cn(
+                "p-4 border-b text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left",
+                Number(selectedCustomer.creditBalance || 0) > 0 
+                  ? "bg-rose-50/90 border-rose-200 text-rose-950" 
+                  : "bg-emerald-50/80 border-emerald-200 text-emerald-950"
+              )}>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="font-semibold text-xs">
+                      {Number(selectedCustomer.creditBalance || 0) > 0 ? "Pending Market Udhaar:" : "Account Balance:"}
+                    </span>
+                    <span className={cn(
+                      "font-mono font-bold text-sm",
+                      Number(selectedCustomer.creditBalance || 0) > 0 ? "text-rose-700" : "text-emerald-700"
+                    )}>
+                      {currencySymbol}{Number(selectedCustomer.creditBalance || 0).toLocaleString("en-IN")}
+                    </span>
+                    {(() => {
+                      const mem = membershipByCustomerId.get(selectedCustomer.id);
+                      const isGift = mem && (Boolean(mem.isGift) || String(mem.registrationType || '').toLowerCase() === 'gifted' || String(mem.type || '').toLowerCase() === 'gift');
+                      return isGift ? (
+                        <span className="inline-flex items-center rounded-md bg-amber-100 text-amber-900 border border-amber-300 px-2 py-0.5 text-[10px] font-semibold">
+                          🎁 Gifted Card (Complimentary)
+                        </span>
+                      ) : null;
+                    })()}
+                  </div>
+                  <p className="text-[11px] opacity-80 mt-1">
+                    {Number(selectedCustomer.creditBalance || 0) > 0 
+                      ? "If this balance was created from a free/gifted membership card, you can waive it to ₹0 immediately."
+                      : "Account has zero pending market credit dues."}
+                  </p>
+                </div>
+
+                {Number(selectedCustomer.creditBalance || 0) > 0 && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      onClick={() => handleClearSingleCustomerDue(selectedCustomer.id, selectedCustomer.name)}
+                      className="h-8 bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold rounded-xl shadow-xs"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Waive Udhaar (Set ₹0)
+                    </Button>
+                  </div>
+                )}
               </div>
 
               {/* Drawer Tabs */}
@@ -1663,7 +2039,7 @@ export default function CustomersPage() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                           <span className="text-xs font-medium text-slate-500">Mobile phone</span>
-                          <p className="font-mono tabular-nums font-semibold text-slate-900 mt-1">{selectedCustomer.phone}</p>
+                          <p className="font-mono tabular-nums font-semibold text-slate-900 mt-1">{formatDisplayPhone(selectedCustomer.phone)}</p>
                         </div>
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                           <span className="text-xs font-medium text-slate-500">Email address</span>

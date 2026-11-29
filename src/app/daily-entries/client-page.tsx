@@ -104,6 +104,11 @@ import { z } from "zod";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota, isCreatedInCurrentMonth } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
+import {
+  isStaffAdminRole,
+  resolveAccessLevel,
+  resolveDeepRules,
+} from "@/lib/staff-payroll";
 
 const entrySchema = z.object({
   type: z.enum(['credit', 'debit', 'nc', 'due']),
@@ -114,6 +119,7 @@ const entrySchema = z.object({
   category: z.string().min(1, "Category is required"),
   unit: z.string().optional(),
   vendorName: z.string().optional(),
+  purchasedBy: z.string().optional(),
   gstRate: z.coerce.number().min(0).optional(),
 });
 
@@ -134,6 +140,7 @@ type DraftEntry = {
   category: string;
   entryBy: string;
   vendorName?: string;
+  purchasedBy?: string;
   notes: string;
 };
 
@@ -158,6 +165,24 @@ export default function DailyEntriesPage() {
   const dynamicUnits: string[] = business?.baseUnits || DEFAULT_UNITS;
   const dynamicCategories: string[] = business?.cashbookCategories || FALLBACK_CATEGORIES;
   const dynamicParticulars: string[] = business?.commonParticulars || FALLBACK_PARTICULARS;
+
+  // Granular RBAC and Deep Rules
+  const userRole = (userProfile?.role || "staff").trim().toLowerCase();
+  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
+  const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
+  const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
+  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
+
+  const deepRules = useMemo(() => {
+    if (isPrivileged) {
+      return {
+        hideDailyRevenue: false,
+        hideProfitMargin: false,
+        restrictCashbookDelete: false,
+      };
+    }
+    return resolveDeepRules(business?.rbacDeepRules, userRole);
+  }, [isPrivileged, business?.rbacDeepRules, userRole]);
 
   const isPinned = useMemo(() => {
     const layout = (userProfile?.dashboardLayout as any[]) || [];
@@ -555,6 +580,14 @@ export default function DailyEntriesPage() {
 
   const handleDelete = () => {
     if (!deleteTarget || !businessId) return;
+    if (deepRules.restrictCashbookDelete) {
+      toast({
+        variant: "destructive",
+        title: "Delete Restricted",
+        description: "Deleting cashbook transactions is restricted for your role. Contact business admin.",
+      });
+      return;
+    }
     const docRef = doc(firestore, 'businesses', businessId, 'cashbook', deleteTarget);
     deleteDocumentNonBlocking(docRef);
     setDeleteTarget(null);
@@ -573,6 +606,7 @@ export default function DailyEntriesPage() {
     const docRef = doc(firestore, 'businesses', businessId, 'cashbook', editTarget.id);
     updateDocumentNonBlocking(docRef, {
         ...result.data,
+        purchasedBy: editTarget.purchasedBy || "",
         notes: editTarget.notes || "",
     });
     setEditTarget(null);
@@ -581,7 +615,7 @@ export default function DailyEntriesPage() {
 
   const handleExport = () => {
     if (filteredEntries.length === 0) return;
-    const headers = ["Date", "Type", "Particulars", "Vendor", "Rate", "Qty", "Unit", "Total", "Category", "Payment", "Added By", "Remark"];
+    const headers = ["Date", "Type", "Particulars", "Vendor", "Rate", "Qty", "Unit", "Total", "Category", "Payment", "Added By", "Purchased By", "Remark"];
     const csvContent = [
       headers.join(","),
       ...filteredEntries.map(e => [
@@ -596,6 +630,7 @@ export default function DailyEntriesPage() {
         e.category,
         e.paymentMethod || '-',
         e.addedBy || e.entryBy || 'Owner',
+        `"${(e.purchasedBy || '-').replace(/"/g, '""')}"`,
         `"${(e.remark || e.notes || '').replace(/"/g, '""')}"`
       ].join(","))
     ].join("\n");
@@ -758,19 +793,27 @@ export default function DailyEntriesPage() {
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 rounded-2xl border border-slate-200 bg-white divide-y md:divide-y-0 md:divide-x divide-slate-200 overflow-hidden">
         <div className="p-4 space-y-1">
           <p className="text-xs text-slate-500 truncate">Opening Balance</p>
-          <p className="text-lg font-bold font-mono tabular-nums text-slate-900 truncate">{currencySymbol}{stats.openingBalance.toLocaleString("en-IN")}</p>
+          <p className="text-lg font-bold font-mono tabular-nums text-slate-900 truncate">
+            {deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.openingBalance.toLocaleString("en-IN")}`}
+          </p>
         </div>
         <div className="p-4 space-y-1">
           <p className="text-xs text-slate-500 truncate">Current Balance</p>
-          <p className="text-lg font-bold font-mono tabular-nums text-slate-900 truncate">{currencySymbol}{stats.currentBalance.toLocaleString("en-IN")}</p>
+          <p className="text-lg font-bold font-mono tabular-nums text-slate-900 truncate">
+            {deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.currentBalance.toLocaleString("en-IN")}`}
+          </p>
         </div>
         <div className="p-4 space-y-1">
           <p className="text-xs text-slate-500 truncate">Period Cash In</p>
-          <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 truncate">{currencySymbol}{stats.periodCredit.toLocaleString("en-IN")}</p>
+          <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 truncate">
+            {deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.periodCredit.toLocaleString("en-IN")}`}
+          </p>
         </div>
         <div className="p-4 space-y-1">
           <p className="text-xs text-slate-500 truncate">Period Cash Out</p>
-          <p className="text-lg font-bold font-mono tabular-nums text-rose-700 truncate">{currencySymbol}{stats.periodDebit.toLocaleString("en-IN")}</p>
+          <p className="text-lg font-bold font-mono tabular-nums text-rose-700 truncate">
+            {deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.periodDebit.toLocaleString("en-IN")}`}
+          </p>
         </div>
         <div className="p-4 space-y-1">
           <p className="text-xs text-slate-500 truncate">Period NC</p>
@@ -783,7 +826,7 @@ export default function DailyEntriesPage() {
         <div className="col-span-2 md:col-span-4 lg:col-span-1 p-4 space-y-1 bg-slate-900 text-white">
           <p className="text-xs text-slate-300 truncate">Net Balance</p>
           <p className={cn("text-lg font-bold font-mono tabular-nums truncate", stats.netBalance >= 0 ? "text-emerald-400" : "text-rose-400")}>
-            {currencySymbol}{stats.netBalance.toLocaleString("en-IN")}
+            {deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.netBalance.toLocaleString("en-IN")}`}
           </p>
         </div>
       </div>
@@ -834,7 +877,12 @@ export default function DailyEntriesPage() {
                       <TableCell className="text-right font-mono tabular-nums font-bold text-sm text-slate-900">{currencySymbol}{entry.amount.toLocaleString("en-IN")}</TableCell>
                       <TableCell className="text-xs font-medium text-slate-600">{entry.category}</TableCell>
                       <TableCell className="text-xs text-slate-600">{entry.paymentMethod || '—'}</TableCell>
-                      <TableCell className="text-xs text-slate-600">{entry.addedBy || entry.entryBy || 'Owner'}</TableCell>
+                      <TableCell className="text-xs text-slate-600">
+                        <div>{entry.addedBy || entry.entryBy || 'Owner'}</div>
+                        {entry.purchasedBy && (
+                          <div className="text-[11px] font-medium text-amber-700">By: {entry.purchasedBy}</div>
+                        )}
+                      </TableCell>
                       <TableCell className="text-xs text-slate-500 truncate max-w-[110px]">{entry.remark || entry.notes || '—'}</TableCell>
                       <TableCell className="text-center pr-4">
                         <div className="flex justify-center gap-1">
@@ -1112,6 +1160,25 @@ export default function DailyEntriesPage() {
                   </Select>
                 </div>
               </div>
+              {(editTarget.type === 'debit' || editTarget.category === 'Purchase') && (
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-amber-800">Purchased By (स्टाफ/खरीददार)</Label>
+                  <Select value={editTarget.purchasedBy || "none"} onValueChange={(v) => setEditTarget({...editTarget, purchasedBy: v === "none" ? "" : v})}>
+                    <SelectTrigger className="rounded-xl h-10 bg-amber-50/50 border-amber-200 text-slate-800">
+                      <SelectValue placeholder="Purchaser..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None / Self (खुद खरीदा)</SelectItem>
+                      <SelectItem value="Owner">Owner / Admin</SelectItem>
+                      {(staffListData || []).map((s: any) => (
+                        <SelectItem key={s.id} value={s.name || s.email}>
+                          {s.name || s.email}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-slate-600">Notes / Remarks</Label>
                 <Textarea value={editTarget.notes || ""} onChange={(e) => setEditTarget({...editTarget, notes: e.target.value})} className="rounded-xl min-h-[80px]"/>

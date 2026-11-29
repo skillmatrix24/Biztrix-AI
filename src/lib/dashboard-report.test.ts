@@ -268,3 +268,28 @@ test('buildCurrentTabCsv and buildExecutiveSummaryCsv produce clean, unshifted s
   assert.equal(fullInvRow1[0], 'SKU-INV-2');
   assert.equal(fullInvRow1[1], 'Inverter 5kW');
 });
+
+test('computeExecutiveReport excludes gifted complimentary memberships from customer udhaar', () => {
+  const report = computeExecutiveReport({
+    transactions: [],
+    orders: [],
+    products: [],
+    customers: [
+      { id: 'c1', name: 'Gifted Member 1', creditBalance: 1533 },
+      { id: 'c2', name: 'Gifted Member 2', creditBalance: 1000 },
+      { id: 'c3', name: 'Real Udhaar Customer', creditBalance: 2500 },
+    ],
+    vendors: [],
+    memberships: [
+      { id: 'm1', customerId: 'c1', status: 'active', isGift: true, registrationType: 'Gifted', paidAmount: 0 },
+      { id: 'm2', customerId: 'c2', status: 'active', isGift: false, registrationType: 'gifted', paidAmount: 0 },
+    ],
+  });
+
+  // c1 and c2 are gifted/complimentary, so only c3 with 2500 is pending udhaar
+  assert.equal(report.totalUdhaar, 2500);
+  assert.equal(report.udhaarCustomerCount, 1);
+  assert.equal(report.balanceRows.filter((r) => r.role === 'Customer Udhaar').length, 1);
+  assert.equal(report.balanceRows.find((r) => r.id === 'cust_c3')?.amount, 2500);
+  assert.equal(report.balanceRows.find((r) => r.id === 'cust_c1'), undefined);
+});

@@ -864,7 +864,30 @@ export default function EcommerceManagerPage() {
                   <Globe className="h-5 w-5 text-emerald-600" />
                 </div>
                 <div className="flex-1 min-w-0 text-left">
-                  <p className="text-xs font-medium text-slate-500">Public Domain</p>
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-medium text-slate-500">Public Domain</p>
+                    <span className={cn(
+                      "inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full",
+                      websiteData?.customDomain
+                        ? (websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active'
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-amber-50 text-amber-700 border border-amber-200")
+                        : (websiteData?.status === 'published'
+                            ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                            : "bg-slate-100 text-slate-600 border border-slate-200")
+                    )}>
+                      <span className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        websiteData?.customDomain
+                          ? (websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active' ? "bg-emerald-500 animate-pulse" : "bg-amber-500 animate-pulse")
+                          : (websiteData?.status === 'published' ? "bg-emerald-500 animate-pulse" : "bg-slate-400")
+                      )} />
+                      {websiteData?.customDomain
+                        ? (websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active' ? "Custom Domain Live" : "Domain Pending DNS")
+                        : (websiteData?.status === 'published' ? "Subdomain Connected" : "Draft Mode")
+                      }
+                    </span>
+                  </div>
                   <p className="text-sm font-bold font-mono text-primary truncate">{publicLiveUrl.replace(/^https?:\/\//, '')}</p>
                 </div>
                 <Button variant="ghost" size="icon" aria-label="Copy Store Link" className="h-8 w-8 rounded-xl" onClick={handleCopyLink}>
@@ -1015,6 +1038,125 @@ export default function EcommerceManagerPage() {
                     <span className="h-3.5 w-3.5 rounded-full border border-slate-200 shrink-0" style={{ backgroundColor: primaryColor }} />
                     <span className="truncate">{uiStyle}</span>
                   </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Domain & Subdomain Live Connection Status Hub */}
+          <Card className="bg-white rounded-2xl overflow-hidden border border-slate-200 shadow-none text-left">
+            <CardHeader className="bg-slate-50 border-b border-slate-200 py-4 px-6 flex flex-row items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Globe className="h-4 w-4 text-primary" />
+                <CardTitle className="text-sm font-bold text-slate-900">
+                  Domain &amp; Subdomain Connection Status
+                </CardTitle>
+              </div>
+              <Button asChild variant="ghost" size="sm" className="h-8 text-xs font-semibold text-primary">
+                <Link href="/website/domains">
+                  DNS Hub <ChevronRight className="ml-1 h-3.5 w-3.5" />
+                </Link>
+              </Button>
+            </CardHeader>
+            <CardContent className="p-5 sm:p-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Subdomain Panel */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Zap className="h-4 w-4 text-emerald-600" />
+                      <span className="text-xs font-bold text-slate-800">Platform Subdomain</span>
+                    </div>
+                    <Badge variant="outline" className={cn(
+                      "text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1",
+                      websiteData?.status === 'published'
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                        : "bg-amber-50 text-amber-800 border-amber-300"
+                    )}>
+                      <span className={cn("h-1.5 w-1.5 rounded-full", websiteData?.status === 'published' ? "bg-emerald-500 animate-pulse" : "bg-amber-500")} />
+                      {websiteData?.status === 'published' ? "Connected & Active" : "Draft Mode"}
+                    </Badge>
+                  </div>
+
+                  <div>
+                    <p className="font-mono text-sm font-bold text-slate-900">
+                      {slug || business?.slug ? `${slug || business?.slug}.biztrix.in` : "mystore.biztrix.in"}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Target: <span className="font-mono text-slate-700">*.biztrix.in</span> · Internal Routing: <span className="font-semibold text-emerald-700">Online</span>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 border-t border-slate-200/80">
+                    <Button asChild variant="outline" size="sm" className="h-8 text-xs font-semibold rounded-lg bg-white border-slate-200 text-slate-700">
+                      <a href={activeStorefrontUrl} target="_blank" rel="noopener noreferrer">
+                        <ExternalLink className="mr-1.5 h-3 w-3" /> Test Storefront
+                      </a>
+                    </Button>
+                    <Button variant="ghost" size="sm" className="h-8 text-xs font-semibold rounded-lg text-slate-600" onClick={handleCopyLink}>
+                      {isCopied ? <Check className="mr-1.5 h-3 w-3 text-emerald-600" /> : <Copy className="mr-1.5 h-3 w-3 text-slate-500" />}
+                      {isCopied ? "Copied" : "Copy Subdomain"}
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Custom Domain Panel */}
+                <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Globe className="h-4 w-4 text-blue-600" />
+                      <span className="text-xs font-bold text-slate-800">Custom Domain</span>
+                    </div>
+                    <Badge variant="outline" className={cn(
+                      "text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1",
+                      websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active'
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                        : websiteData?.customDomainStatus === 'pending'
+                        ? "bg-amber-50 text-amber-800 border-amber-300"
+                        : websiteData?.customDomainStatus === 'failed'
+                        ? "bg-rose-50 text-rose-800 border-rose-300"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                    )}>
+                      <span className={cn(
+                        "h-1.5 w-1.5 rounded-full",
+                        websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active'
+                          ? "bg-emerald-500 animate-pulse"
+                          : websiteData?.customDomainStatus === 'pending'
+                          ? "bg-amber-500 animate-pulse"
+                          : websiteData?.customDomainStatus === 'failed'
+                          ? "bg-rose-500"
+                          : "bg-slate-400"
+                      )} />
+                      {websiteData?.customDomainStatus === 'verified' || websiteData?.customDomainStatus === 'active'
+                        ? "Verified & Live"
+                        : websiteData?.customDomainStatus === 'pending'
+                        ? "Pending DNS Handshake"
+                        : websiteData?.customDomainStatus === 'failed'
+                        ? "Verification Incomplete"
+                        : "Not Connected"}
+                    </Badge>
+                  </div>
+
+                  <div>
+                    <p className="font-mono text-sm font-bold text-slate-900 truncate">
+                      {websiteData?.customDomain || "No Custom Domain Configured"}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                      {websiteData?.customDomain ? (
+                        <>Target CNAME: <span className="font-mono text-slate-700">cname.biztrix.in</span></>
+                      ) : (
+                        "Connect your brand domain (e.g. www.yourbrand.com)"
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1 border-t border-slate-200/80">
+                    <Button asChild variant="outline" size="sm" className="h-8 text-xs font-semibold rounded-lg bg-white border-slate-200 text-primary">
+                      <Link href="/website/domains">
+                        {websiteData?.customDomain ? "Manage DNS Records" : "Connect Custom Domain"} <ChevronRight className="ml-1 h-3 w-3" />
+                      </Link>
+                    </Button>
+                  </div>
                 </div>
               </div>
             </CardContent>
@@ -2483,9 +2625,23 @@ export default function EcommerceManagerPage() {
                     <Input value={storeName || ""} onChange={(e) => setStoreName(e.target.value)} className="h-11 rounded-xl font-semibold bg-slate-50 border-slate-200" />
                   </div>
                   <div className="space-y-2 text-left">
-                    <Label className="text-xs font-semibold text-primary ml-1 flex items-center gap-2">
-                      <Globe className="h-4 w-4" /> Store Subdomain (Slug)
-                    </Label>
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-semibold text-primary ml-1 flex items-center gap-2">
+                        <Globe className="h-4 w-4" /> Store Subdomain (Slug)
+                      </Label>
+                      <span className={cn(
+                        "text-[10px] font-semibold font-mono px-2 py-0.5 rounded-full flex items-center gap-1.5",
+                        websiteData?.status === 'published' && slug
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border border-slate-200"
+                      )}>
+                        <span className={cn(
+                          "h-1.5 w-1.5 rounded-full",
+                          websiteData?.status === 'published' && slug ? "bg-emerald-500 animate-pulse" : "bg-slate-400"
+                        )} />
+                        {websiteData?.status === 'published' && slug ? "Subdomain Connected & Active" : "Draft (Unpublished)"}
+                      </span>
+                    </div>
                     <div className="flex gap-2">
                       <Input
                         value={slug}
@@ -2602,11 +2758,21 @@ export default function EcommerceManagerPage() {
                       <div className="flex items-center justify-between">
                          <p className="text-xs font-semibold text-slate-700">Current Domain: <span className="text-primary font-mono">{websiteData.customDomain}</span></p>
                          <span className={cn(
-                           "text-xs font-semibold capitalize px-2.5 py-0.5 rounded-md",
-                           websiteData.customDomainStatus === 'pending' && "bg-amber-100 text-amber-800",
-                           websiteData.customDomainStatus === 'active' && "bg-emerald-100 text-emerald-800",
+                           "text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1.5",
+                           (websiteData.customDomainStatus === 'verified' || websiteData.customDomainStatus === 'active') && "bg-emerald-50 text-emerald-800 border border-emerald-300",
+                           websiteData.customDomainStatus === 'pending' && "bg-amber-50 text-amber-800 border border-amber-300",
+                           websiteData.customDomainStatus === 'failed' && "bg-rose-50 text-rose-800 border border-rose-300",
                          )}>
-                           {websiteData.customDomainStatus}
+                           <span className={cn(
+                             "h-1.5 w-1.5 rounded-full",
+                             (websiteData.customDomainStatus === 'verified' || websiteData.customDomainStatus === 'active') ? "bg-emerald-500 animate-pulse" :
+                             websiteData.customDomainStatus === 'pending' ? "bg-amber-500 animate-pulse" : "bg-rose-500"
+                           )} />
+                           {websiteData.customDomainStatus === 'verified' || websiteData.customDomainStatus === 'active'
+                             ? "Connected & Live"
+                             : websiteData.customDomainStatus === 'pending'
+                             ? "Pending DNS Propagation"
+                             : "Verification Failed"}
                          </span>
                       </div>
                       {websiteData.customDomainStatus === 'pending' && (
