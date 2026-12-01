@@ -401,6 +401,37 @@
         "shiftTimings": { "type": "string" },
         "sharePublic": { "type": "boolean" }
       }
+    },
+    "FixedExpense": {
+      "title": "Fixed Expense & Overhead",
+      "type": "object",
+      "description": "Recurring business commitments (Rent, Utilities, Salaries, EMIs, Subscriptions) with auto-posting to cashbook.",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "name": { "type": "string" },
+        "amount": { "type": "number" },
+        "category": { "type": "string" },
+        "frequency": { "type": "string", "enum": ["Weekly", "Monthly", "Quarterly", "Yearly"] },
+        "startDate": { "type": "string", "format": "date" },
+        "nextDueDate": { "type": "string", "format": "date" },
+        "status": { "type": "string", "enum": ["Active", "Paused"] },
+        "dayOfMonth": { "type": "number" },
+        "autoPost": { "type": "boolean" },
+        "payeeName": { "type": "string" },
+        "payeePhone": { "type": "string" },
+        "bankAccountName": { "type": "string" },
+        "referenceNo": { "type": "string" },
+        "notes": { "type": "string" },
+        "attachmentUrl": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "lastPaidDate": { "type": "string", "format": "date" },
+        "lastPaidAmount": { "type": "number" },
+        "lastPaymentMode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "amount", "category", "frequency", "status"]
     }
   },
   "auth": {
@@ -504,6 +535,14 @@
     },
     "/businesses/{businessId}/invites/{inviteEmail}": {
       "description": "Business scoped workspace invite marker."
+    },
+    "/businesses/{businessId}/fixed_expenses/{expenseId}": {
+      "schema": "#/backend/entities/FixedExpense",
+      "description": "Recurring fixed commitments and overheads registry."
+    },
+    "/businesses/{businessId}/fixedExpenses/{expenseId}": {
+      "schema": "#/backend/entities/FixedExpense",
+      "description": "Legacy recurring fixed commitments registry."
     }
   }
 }

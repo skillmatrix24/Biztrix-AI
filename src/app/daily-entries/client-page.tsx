@@ -34,7 +34,11 @@ import {
   Layout,
   Calendar as CalendarIcon,
   FileText,
-  Clock
+  Clock,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight
 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CustomDateRangePicker } from "@/components/ui/custom-date-range";
@@ -226,7 +230,9 @@ export default function DailyEntriesPage() {
     customDateRange: { from: undefined, to: undefined } as { from: Date | undefined; to: Date | undefined }
   });
   
-  const [pageLimit, setPageLimit] = useState(20);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [fetchLimit, setFetchLimit] = useState(300);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [sortConfig, setSortConfig] = useState<{key: string, direction: 'asc' | 'desc'} | null>(null);
 
@@ -236,9 +242,9 @@ export default function DailyEntriesPage() {
     return query(
       collection(firestore, 'businesses', businessId, 'cashbook'),
       orderBy('createdAt', 'desc'),
-      limit(pageLimit)
+      limit(fetchLimit)
     );
-  }, [firestore, businessId, pageLimit]);
+  }, [firestore, businessId, fetchLimit]);
   const { data: entriesData, isLoading: isEntriesLoading } = useCollection<any>(entriesQuery);
   const entries = entriesData || [];
 
@@ -343,6 +349,41 @@ export default function DailyEntriesPage() {
     }
     return list;
   }, [entries, filters, sortConfig]);
+
+  // Reset pagination on filter, sort, or page size changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filters, sortConfig, pageSize]);
+
+  // Dynamically increase fetch limit if user paginates near current limit
+  useEffect(() => {
+    if (currentPage * pageSize >= fetchLimit - 25 && entries.length >= fetchLimit) {
+      setFetchLimit(prev => prev + 200);
+    }
+  }, [currentPage, pageSize, fetchLimit, entries.length]);
+
+  const totalItems = filteredEntries.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safeCurrentPage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (safeCurrentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalItems);
+
+  const paginatedEntries = useMemo(() => {
+    return filteredEntries.slice(startIndex, endIndex);
+  }, [filteredEntries, startIndex, endIndex]);
+
+  const pageNumbers = useMemo(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    if (safeCurrentPage <= 4) {
+      return [1, 2, 3, 4, 5, '...', totalPages];
+    }
+    if (safeCurrentPage >= totalPages - 3) {
+      return [1, '...', totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+    }
+    return [1, '...', safeCurrentPage - 1, safeCurrentPage, safeCurrentPage + 1, '...', totalPages];
+  }, [safeCurrentPage, totalPages]);
 
   const stats = useMemo(() => {
     const list = entries || [];
@@ -858,7 +899,7 @@ export default function DailyEntriesPage() {
               ) : filteredEntries.length === 0 ? (
                 <TableRow><TableCell colSpan={14} className="h-40 text-center text-sm text-slate-500">No entries found for this window.</TableCell></TableRow>
               ) : (
-                filteredEntries.map((entry) => (
+                paginatedEntries.map((entry) => (
                   <React.Fragment key={entry.id}>
                     <TableRow 
                       className="cursor-pointer"
@@ -931,8 +972,122 @@ export default function DailyEntriesPage() {
               )}
             </TableBody>
           </Table>
-          <div className="p-4 flex justify-center border-t border-slate-100">
-            <Button variant="outline" size="sm" onClick={() => setPageLimit(prev => prev + 20)} className="rounded-xl text-xs">Load More</Button>
+
+          {/* Desktop Pagination Bar */}
+          <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-4 text-xs text-slate-600">
+              <div>
+                Showing{" "}
+                <span className="font-bold text-slate-900">
+                  {totalItems > 0 ? startIndex + 1 : 0}–{endIndex}
+                </span>{" "}
+                of <span className="font-bold text-slate-900">{totalItems}</span> entries
+              </div>
+              <div className="flex items-center gap-2 border-l border-slate-200 pl-4">
+                <span className="text-slate-500">Rows per page:</span>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(val) => {
+                    setPageSize(Number(val));
+                    setCurrentPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-[72px] text-xs bg-white rounded-lg border-slate-200">
+                    <SelectValue placeholder="25" />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl">
+                    <SelectItem value="10">10</SelectItem>
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                    <SelectItem value="100">100</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {entries.length >= fetchLimit && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFetchLimit(prev => prev + 200)}
+                  className="h-8 text-xs text-primary hover:text-primary font-medium"
+                >
+                  Fetch more from cloud (+200)
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="First page"
+                disabled={safeCurrentPage <= 1}
+                onClick={() => setCurrentPage(1)}
+                className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+              >
+                <ChevronsLeft className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Previous page"
+                disabled={safeCurrentPage <= 1}
+                onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+
+              <div className="flex items-center gap-1 mx-1">
+                {pageNumbers.map((p, idx) => {
+                  if (p === '...') {
+                    return (
+                      <span key={`ellipsis-${idx}`} className="px-1.5 text-xs text-slate-400 select-none">
+                        •••
+                      </span>
+                    );
+                  }
+                  const pageNum = p as number;
+                  const isActive = pageNum === safeCurrentPage;
+                  return (
+                    <Button
+                      key={pageNum}
+                      variant={isActive ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={cn(
+                        "h-8 min-w-[32px] px-2 text-xs rounded-lg font-medium",
+                        isActive 
+                          ? "bg-slate-900 text-white hover:bg-slate-800 shadow-sm" 
+                          : "bg-white text-slate-700 hover:bg-slate-100 border-slate-200"
+                      )}
+                    >
+                      {pageNum}
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Next page"
+                disabled={safeCurrentPage >= totalPages}
+                onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="Last page"
+                disabled={safeCurrentPage >= totalPages}
+                onClick={() => setCurrentPage(totalPages)}
+                className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+              >
+                <ChevronsRight className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -947,7 +1102,7 @@ export default function DailyEntriesPage() {
               No matching records found
             </div>
           ) : (
-            filteredEntries.map((entry) => {
+            paginatedEntries.map((entry) => {
               const isCredit = entry.type === 'credit';
               const isDebit = entry.type === 'debit';
               const isNC = entry.type === 'nc';
@@ -1067,10 +1222,96 @@ export default function DailyEntriesPage() {
               );
             })
           )}
-          <div className="p-4 bg-slate-50/70">
-            <Button variant="outline" onClick={() => setPageLimit(prev => prev + 20)} className="w-full h-10 rounded-xl text-xs bg-white">
-              Load More Entries
-            </Button>
+
+          {/* Mobile Pagination Controls */}
+          <div className="p-3.5 bg-slate-50 border-t border-slate-200 space-y-3">
+            <div className="flex items-center justify-between text-xs text-slate-600 px-1">
+              <span>
+                Showing <span className="font-bold text-slate-900">{totalItems > 0 ? startIndex + 1 : 0}–{endIndex}</span> of <span className="font-bold text-slate-900">{totalItems}</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="text-slate-400 text-[11px]">Rows:</span>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(val) => {
+                    setPageSize(Number(val));
+                    setCurrentPage(1);
+                  }}
+                >
+                  <SelectTrigger className="h-7 w-[64px] text-xs bg-white rounded-lg border-slate-200 px-2">
+                    <SelectValue placeholder="25" />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl">
+                    <SelectItem value="10">10</SelectItem>
+                    <SelectItem value="25">25</SelectItem>
+                    <SelectItem value="50">50</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="First page"
+                  disabled={safeCurrentPage <= 1}
+                  onClick={() => setCurrentPage(1)}
+                  className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+                >
+                  <ChevronsLeft className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safeCurrentPage <= 1}
+                  onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                  className="h-8 px-2.5 rounded-lg bg-white border-slate-200 text-xs font-semibold disabled:opacity-40 gap-1"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                </Button>
+              </div>
+
+              <span className="text-xs font-semibold text-slate-700 tabular-nums">
+                Page {safeCurrentPage} / {totalPages}
+              </span>
+
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={safeCurrentPage >= totalPages}
+                  onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                  className="h-8 px-2.5 rounded-lg bg-white border-slate-200 text-xs font-semibold disabled:opacity-40 gap-1"
+                >
+                  Next <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  aria-label="Last page"
+                  disabled={safeCurrentPage >= totalPages}
+                  onClick={() => setCurrentPage(totalPages)}
+                  className="h-8 w-8 rounded-lg bg-white border-slate-200 disabled:opacity-40"
+                >
+                  <ChevronsRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+
+            {entries.length >= fetchLimit && (
+              <div className="text-center pt-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setFetchLimit(prev => prev + 200)}
+                  className="h-7 text-xs text-primary font-medium"
+                >
+                  Load more entries from cloud (+200)
+                </Button>
+              </div>
+            )}
           </div>
         </div>
       </Card>

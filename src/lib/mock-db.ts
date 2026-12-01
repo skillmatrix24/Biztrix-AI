@@ -369,33 +369,7 @@ export type AddonFeature = {
   isPopular?: boolean;
 };
 
-export type FixedExpense = {
-  id: string;
-  tenantId: string;
-  name: string;
-  amount: number;
-  category: 'Rent' | 'Electricity' | 'Internet' | 'Salary' | 'Subscription' | 'Insurance' | 'EMI' | 'Other' | string;
-  frequency: 'Weekly' | 'Monthly' | 'Quarterly' | 'Yearly';
-  startDate: string;
-  nextDueDate: string;
-  status: 'Active' | 'Paused';
-  notes?: string;
-  lastPaidDate?: string;
-  lastPaidAmount?: number;
-  lastPaymentMode?: 'Cash' | 'Bank Transfer' | 'UPI' | 'Cheque' | string;
-  payeeName?: string;
-  payeePhone?: string;
-  vendorId?: string;
-  bankAccountId?: string;
-  bankAccountName?: string;
-  attachmentUrl?: string;
-  attachmentName?: string;
-  autoPost?: boolean;
-  dayOfMonth?: number;
-  referenceNo?: string;
-  createdAt?: any;
-  updatedAt?: any;
-};
+export type { FixedExpense } from "./fixed-expenses";
 
 export type LoyaltyAutomation = {
   id: string;

@@ -213,3 +213,67 @@ test("Fixed Expenses: buildFixedExpensesCsv generates formula-safe CSV with colu
   assert.match(csv, /TOTAL ACTIVE MONTHLY OUTFLOW/);
 });
 
+test("Fixed Expenses: detectRecurringCandidates extracts real cashbook commitments", () => {
+  const { detectRecurringCandidates } = require("./fixed-expenses");
+
+  const cashbookDebits = [
+    {
+      id: "cb1",
+      type: "debit",
+      amount: 25000,
+      particulars: "Shop Rent (Ground Floor)",
+      category: "Rent",
+      paymentMode: "Bank Transfer",
+      bankAccount: "HDFC Current",
+      date: "2024-03-05"
+    },
+    {
+      id: "cb2",
+      type: "debit",
+      amount: 4200,
+      particulars: "Commercial Electricity Bill",
+      category: "Electricity",
+      paymentMode: "UPI",
+      date: "2024-03-10"
+    },
+    {
+      id: "cb3",
+      type: "credit",
+      amount: 50000,
+      particulars: "Customer Payment - Amit",
+      category: "Sales"
+    },
+    {
+      id: "cb4",
+      type: "debit",
+      amount: 1500,
+      particulars: "Office Airtel Fiber Internet",
+      category: "Internet",
+      paymentMode: "UPI",
+      date: "2024-03-12"
+    }
+  ];
+
+  // If Shop Rent already exists in overheads, it should be excluded
+  const existing = [
+    {
+      id: "fe1",
+      name: "Shop Rent",
+      amount: 25000,
+      category: "Rent",
+      frequency: "Monthly",
+      startDate: "2024-01-01",
+      nextDueDate: "2024-04-01",
+      status: "Active"
+    }
+  ];
+
+  const candidates = detectRecurringCandidates(cashbookDebits, existing);
+  assert.equal(candidates.length, 2);
+  const names = candidates.map((c: any) => c.name);
+  assert.ok(names.includes("Commercial Electricity Bill"));
+  assert.ok(names.includes("Office Airtel Fiber Internet"));
+  assert.ok(!names.includes("Shop Rent"));
+});
+
+
