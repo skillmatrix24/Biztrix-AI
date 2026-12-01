@@ -374,12 +374,27 @@ export type FixedExpense = {
   tenantId: string;
   name: string;
   amount: number;
-  category: 'Rent' | 'Electricity' | 'Internet' | 'Salary' | 'Subscription' | 'Insurance' | 'EMI' | 'Other';
+  category: 'Rent' | 'Electricity' | 'Internet' | 'Salary' | 'Subscription' | 'Insurance' | 'EMI' | 'Other' | string;
   frequency: 'Weekly' | 'Monthly' | 'Quarterly' | 'Yearly';
   startDate: string;
   nextDueDate: string;
   status: 'Active' | 'Paused';
   notes?: string;
+  lastPaidDate?: string;
+  lastPaidAmount?: number;
+  lastPaymentMode?: 'Cash' | 'Bank Transfer' | 'UPI' | 'Cheque' | string;
+  payeeName?: string;
+  payeePhone?: string;
+  vendorId?: string;
+  bankAccountId?: string;
+  bankAccountName?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  autoPost?: boolean;
+  dayOfMonth?: number;
+  referenceNo?: string;
+  createdAt?: any;
+  updatedAt?: any;
 };
 
 export type LoyaltyAutomation = {
@@ -494,9 +509,68 @@ export let tasks: Task[] = [
 ];
 
 export let fixedExpenses: FixedExpense[] = [
-  { id: 'fe1', tenantId: MOCK_TENANT_ID, name: 'Shop Rent', amount: 25000, category: 'Rent', frequency: 'Monthly', startDate: '2024-01-01', nextDueDate: '2024-04-01', status: 'Active' },
-  { id: 'fe2', tenantId: MOCK_TENANT_ID, name: 'High-speed Fiber', amount: 1200, category: 'Internet', frequency: 'Monthly', startDate: '2024-01-05', nextDueDate: '2024-04-05', status: 'Active' },
-  { id: 'fe3', tenantId: MOCK_TENANT_ID, name: 'Biztrix SaaS Pro', amount: 1299, category: 'Subscription', frequency: 'Monthly', startDate: '2024-01-12', nextDueDate: '2024-04-12', status: 'Active' },
+  { 
+    id: 'fe1', 
+    tenantId: MOCK_TENANT_ID, 
+    name: 'Main Showroom Rent', 
+    amount: 35000, 
+    category: 'Rent', 
+    frequency: 'Monthly', 
+    startDate: '2024-01-01', 
+    nextDueDate: new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0], 
+    status: 'Active',
+    payeeName: 'Sharma Commercial Properties',
+    dayOfMonth: 5,
+    notes: 'Ground floor showroom lease'
+  },
+  { 
+    id: 'fe2', 
+    tenantId: MOCK_TENANT_ID, 
+    name: 'Commercial Electricity Bill', 
+    amount: 4800, 
+    category: 'Electricity', 
+    frequency: 'Monthly', 
+    startDate: '2024-01-10', 
+    nextDueDate: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0], 
+    status: 'Active',
+    payeeName: 'State Electricity Board',
+    dayOfMonth: 10,
+    referenceNo: 'CA-99384728',
+    notes: 'Meter No: 8847291'
+  },
+  { 
+    id: 'fe3', 
+    tenantId: MOCK_TENANT_ID, 
+    name: 'High-speed Fiber Internet', 
+    amount: 1499, 
+    category: 'Internet', 
+    frequency: 'Monthly', 
+    startDate: '2024-01-05', 
+    nextDueDate: new Date(Date.now() + 20 * 86400000).toISOString().split('T')[0], 
+    status: 'Active',
+    lastPaidDate: new Date().toISOString().split('T')[0],
+    lastPaidAmount: 1499,
+    lastPaymentMode: 'UPI',
+    payeeName: 'Airtel Broadband Ltd',
+    dayOfMonth: 15,
+    notes: '200 Mbps Static IP Office connection'
+  },
+  { 
+    id: 'fe4', 
+    tenantId: MOCK_TENANT_ID, 
+    name: 'Inventory Godown Insurance', 
+    amount: 18000, 
+    category: 'Insurance', 
+    frequency: 'Yearly', 
+    startDate: '2024-01-15', 
+    nextDueDate: new Date(Date.now() + 60 * 86400000).toISOString().split('T')[0], 
+    status: 'Active',
+    lastPaidDate: '2024-01-15',
+    lastPaidAmount: 18000,
+    lastPaymentMode: 'Bank Transfer',
+    payeeName: 'HDFC ERGO General Insurance',
+    notes: 'Policy #POL-2024-9982'
+  },
 ];
 
 export let coupons: Coupon[] = [

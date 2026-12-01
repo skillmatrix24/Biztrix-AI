@@ -139,6 +139,7 @@ import {
   resolveAccessLevel,
   resolveDeepRules,
 } from "@/lib/staff-payroll";
+import { BarcodeLabelsModal } from "@/components/inventory/BarcodeLabelsModal";
 
 const DEFAULT_UNITS = ["pcs", "kg", "box", "packet", "unit", "litre", "meter"];
 const DEFAULT_GST_SLABS = [0, 5, 12, 18, 28];
@@ -244,6 +245,7 @@ export default function InventoryPage() {
   const [archiveReason, setArchiveReason] = useState("");
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false);
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
+  const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
 
   // Stock Adjustment Dialog State
   const [isStockAdjustOpen, setIsStockAdjustOpen] = useState(false);
@@ -821,20 +823,30 @@ export default function InventoryPage() {
           subtext={`${stats.onlineCatalogCount} visible on storefront`}
           icon={Package}
         />
-        <KpiStatCard
-          label="Low Stock Alerts"
-          value={`${stats.lowStockCount} Products`}
-          subtext="Below safety threshold"
-          tone={stats.lowStockCount > 0 ? "warning" : "positive"}
-          icon={AlertTriangle}
-        />
-        <KpiStatCard
-          label="Out of Stock"
-          value={`${stats.outOfStockCount} Depleted`}
-          subtext="Cannot fulfill online orders"
-          tone={stats.outOfStockCount > 0 ? "danger" : "default"}
-          icon={AlertCircle}
-        />
+        <div 
+          onClick={() => { setStockFilter(stockFilter === "low" ? "all" : "low"); setCurrentPage(1); }} 
+          className="cursor-pointer transition-transform hover:scale-[1.01]"
+        >
+          <KpiStatCard
+            label="Low Stock Alerts"
+            value={`${stats.lowStockCount} Products`}
+            subtext={stockFilter === "low" ? "Filtered: Low Stock (Click to show all)" : "Below safety threshold (Click to filter)"}
+            tone={stockFilter === "low" ? "warning" : stats.lowStockCount > 0 ? "warning" : "positive"}
+            icon={AlertTriangle}
+          />
+        </div>
+        <div 
+          onClick={() => { setStockFilter(stockFilter === "out_of_stock" ? "all" : "out_of_stock"); setCurrentPage(1); }} 
+          className="cursor-pointer transition-transform hover:scale-[1.01]"
+        >
+          <KpiStatCard
+            label="Out of Stock"
+            value={`${stats.outOfStockCount} Depleted`}
+            subtext={stockFilter === "out_of_stock" ? "Filtered: Out of stock (Click to show all)" : "Cannot fulfill online orders (Click to filter)"}
+            tone={stockFilter === "out_of_stock" ? "danger" : stats.outOfStockCount > 0 ? "danger" : "default"}
+            icon={AlertCircle}
+          />
+        </div>
         <KpiStatCard
           label="Total Asset Valuation"
           value={`${currencySymbol}${stats.totalValuation.toLocaleString()}`}
@@ -1082,6 +1094,20 @@ export default function InventoryPage() {
                             onClick={(e) => openQuickStockAdjust(e, product)}
                           >
                             <ArrowRightLeft className="h-3 w-3 mr-1" /> Stock
+                          </Button>
+
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 px-2 text-xs font-medium text-slate-700 border-slate-200 hover:bg-slate-100 rounded-lg"
+                            title="Print Barcode Stickers"
+                            aria-label={`Print barcode for ${product.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setBarcodeProduct(product);
+                            }}
+                          >
+                            <Barcode className="h-3.5 w-3.5 mr-1 text-slate-600" /> Barcode
                           </Button>
 
                           <Button
@@ -1561,6 +1587,13 @@ export default function InventoryPage() {
               <div className="p-4 border-t border-slate-200 bg-white flex gap-2 shrink-0">
                 <Button
                   variant="outline"
+                  className="h-10 px-3 rounded-xl font-medium text-xs border-slate-200"
+                  onClick={() => setBarcodeProduct(selectedProduct)}
+                >
+                  <Barcode className="h-3.5 w-3.5 mr-1 text-slate-700" /> Barcode
+                </Button>
+                <Button
+                  variant="outline"
                   className="h-10 px-4 rounded-xl font-medium text-xs text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                   onClick={(e) => openDeleteDialog(e, selectedProduct)}
                 >
@@ -1584,6 +1617,17 @@ export default function InventoryPage() {
           )}
         </SheetContent>
       </Sheet>
+
+      {/* Barcode Labels Modal */}
+      {barcodeProduct && (
+        <BarcodeLabelsModal
+          product={barcodeProduct}
+          businessName={business?.name || "BIZTRIX STORE"}
+          currencySymbol={currencySymbol}
+          isOpen={!!barcodeProduct}
+          onClose={() => setBarcodeProduct(null)}
+        />
+      )}
     </div>
   );
 

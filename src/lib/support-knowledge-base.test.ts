@@ -18,6 +18,8 @@ test('Support Knowledge Base: contains core business modules', () => {
   assert.ok(ids.includes('online_storefront'), 'Must contain online storefront');
   assert.ok(ids.includes('whatsapp_automation_hub'), 'Must contain whatsapp automation');
   assert.ok(ids.includes('complaints_support_desk'), 'Must contain complaints support desk');
+  assert.ok(ids.includes('fixed_expenses'), 'Must contain fixed expenses & 1-click month close');
+  assert.ok(ids.includes('quotations_estimates'), 'Must contain quotations & estimates engine');
 });
 
 test('Support Knowledge Base: all guides have customer journeys and SOPs', () => {

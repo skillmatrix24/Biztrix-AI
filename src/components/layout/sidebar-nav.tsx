@@ -91,14 +91,11 @@ const mainItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Daily Entries", href: "/daily-entries", icon: BookOpenText },
   { label: "Billing (POS)", href: "/billing", icon: Receipt },
-  { label: "Invoices & E-Way", href: "/invoices", icon: FileText },
-  { label: "GST & GSTR-1", href: "/accounting/gst", icon: Percent },
-  { label: "Quotations", href: "/quotations", icon: FileSpreadsheet },
+  { label: "Invoices & E-Way Bills", href: "/invoices", icon: FileText },
+  { label: "Quotations & Estimates", href: "/quotations", icon: FileSpreadsheet },
   { label: "Inventory", href: "/inventory", icon: Package },
-  { label: "CRM & Leads", href: "/leads", icon: UserCheckIcon },
   { label: "Customers", href: "/customers", icon: Users },
   { label: "Vendors", href: "/vendors", icon: Truck },
-  { label: "Team Directory", href: "/team", icon: UserPlus },
 ];
 
 // SOLAR MANAGEMENT
@@ -144,6 +141,7 @@ const propertyItems = [
 ];
 
 const growthItems = [
+  { label: "CRM & Leads", href: "/leads", icon: UserCheckIcon },
   { label: "Chat Hub", href: "/whatsapp-automation/chat", icon: MessageSquare, suiteId: 'suite_growth' },
   { label: "Contact Hub", href: "/whatsapp-automation/contacts", icon: UsersIcon, suiteId: 'suite_growth' },
   { label: "API Configuration", href: "/whatsapp-automation/config", icon: SettingsIcon, suiteId: 'suite_growth' },
@@ -159,10 +157,12 @@ const intelligenceItems = [
 
 const backOfficeItems = [
   { label: "Accounting Pro", href: "/accounting", icon: Wallet, suiteId: 'suite_backoffice', addonId: 'feat_accounting' },
+  { label: "GST & GSTR-1", href: "/accounting/gst", icon: Percent },
   { label: "Fixed Expenses", href: "/fixed-expenses", icon: Coins },
   { label: "Payment Requests", href: "/payment-requests", icon: Handshake, suiteId: 'suite_backoffice', addonId: 'feat_payments' },
   { label: "Projects", href: "/projects", icon: Briefcase, suiteId: 'suite_backoffice', addonId: 'feat_projects' },
   { label: "Staff & Payroll", href: "/staff", icon: Users2, suiteId: 'suite_backoffice', addonId: 'feat_staff' },
+  { label: "Team Directory", href: "/team", icon: UserPlus },
   { label: "Task Manager", href: "/notes", icon: ListTodo, suiteId: 'suite_backoffice', addonId: 'feat_tasks' },
 ];
 

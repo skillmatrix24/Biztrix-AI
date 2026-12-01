@@ -27,6 +27,7 @@ import {
   Users2,
   Calendar,
   MapPin,
+  Receipt,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -63,6 +64,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { createMerchantProduct } from "@/app/actions/product-actions";
 import { resolveTenantCashbookTypes } from "@/lib/cashbook-types";
+import { resolveFixedExpenseCategories } from "@/lib/fixed-expenses";
 
 const INDIAN_STATES = [
   "Andhra Pradesh",
@@ -180,6 +182,7 @@ export function MasterDataTab({
   const [newSocialCat, setNewSocialCat] = useState("");
   const [newRoadType, setNewRoadType] = useState("");
   const [newStaffRole, setNewStaffRole] = useState("");
+  const [newFixedExpenseCategory, setNewFixedExpenseCategory] = useState("");
 
   const [localPrefix, setLocalPrefix] = useState("");
   const [localYear, setLocalYear] = useState("");
@@ -309,6 +312,9 @@ export function MasterDataTab({
     "Utility",
     "Other",
   ];
+  const fixedExpenseCategories = resolveFixedExpenseCategories(
+    business?.fixedExpenseCategories
+  );
   const productsQuery = useMemoFirebase(
     () =>
       businessId ? collection(firestore, "businesses", businessId, "products") : null,
@@ -821,6 +827,27 @@ export function MasterDataTab({
             inputValue={newStaffRole}
             onInputChange={setNewStaffRole}
           />
+          <div id="fixed-overhead-categories">
+            <MasterCard
+              title="Fixed Overhead Categories"
+              icon={Receipt}
+              items={fixedExpenseCategories}
+              onAdd={(v: string) =>
+                handleAddValue(
+                  "fixedExpenseCategories",
+                  fixedExpenseCategories,
+                  v,
+                  setNewFixedExpenseCategory
+                )
+              }
+              onRemove={(v: string) =>
+                removeValue("fixedExpenseCategories", fixedExpenseCategories, v)
+              }
+              inputValue={newFixedExpenseCategory}
+              onInputChange={setNewFixedExpenseCategory}
+              helperNote="Syncs with Fixed Overheads popup & 1-Click Month Close"
+            />
+          </div>
         </div>
       </div>
 

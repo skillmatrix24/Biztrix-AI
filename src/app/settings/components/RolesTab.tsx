@@ -411,10 +411,10 @@ export function RolesTab({
         </div>
       </SectionCard>
 
-      {/* Role-Based Access Control (RBAC) with 4-Way Selector & Petpooja Deep Rules */}
+      {/* Role-Based Access Control (RBAC) with 4-Way Selector & Deep Rules */}
       <SectionCard
         title="Role-Wise Operational Access & Deep Controls"
-        description="Har module ke samne 4-way access selector (🔴 No Access, 🔵 Read Only, 🟢 Read & Write, 🟣 Full Access) aur Petpooja deep action switches se poora control rakhein."
+        description="Har module ke samne 4-way access selector (🔴 No Access, 🔵 Read Only, 🟢 Read & Write, 🟣 Full Access) aur deep action switches se poora control rakhein."
         headerRight={
           <div className="flex flex-wrap items-center gap-2">
             {/* View Mode Toggle */}
@@ -668,14 +668,14 @@ export function RolesTab({
                       </div>
                     </div>
 
-                    {/* Sub-Panel: Petpooja-Style Deep Action Controls */}
+                    {/* Sub-Panel: Style Deep Action Controls */}
                     {hasDeepControls && (
                       <div className="mt-2 rounded-xl bg-slate-50/80 border border-slate-200 p-3.5 space-y-3">
                         <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                           <div className="flex items-center gap-2">
                             <Sparkles className="h-4 w-4 text-amber-600 shrink-0" />
                             <span className="text-xs font-bold text-slate-800">
-                              Petpooja Deep Action Controls for {activeRoleName}
+                              Deep Action Controls for {activeRoleName}
                             </span>
                           </div>
                           <span className="text-[10px] text-slate-500 font-medium">

@@ -259,6 +259,22 @@ export const SUPPORT_KNOWLEDGE_BASE: SupportPageGuide[] = [
         settingsPath: "/inventory",
         tags: ["csv", "excel", "bulk", "upload", "import", "products"],
         severity: "medium"
+      },
+      {
+        id: "inv_barcode_label_print",
+        symptom: "Customer wants to print barcode stickers for products (A4 sheet or thermal roll)",
+        symptomHindi: "Products ke barcode sticker print karne hain (A4 sticker sheet ya thermal roll)",
+        rootCause: "Customer needs guidance on printing standard 24-up A4 sticker sheets or 50x25mm thermal rolls from inventory.",
+        agentSteps: [
+          "Guide user to /inventory page.",
+          "In the table row action menu, click 'Print Barcode Labels' or use the top Barcode action.",
+          "Select layout format: '24-up A4 Sheet (Sticker Paper)' or '50x25mm Thermal Roll'.",
+          "Set number of copies/labels and click 'Print Labels' to open the print dialog."
+        ],
+        customerScript: "Namaste! /inventory me jakar product ke samne 3-dots par click karein aur 'Print Barcode' chunein. Wahan se aap standard 24-up A4 sticker sheet ya 50x25mm thermal roll select karke turant print nikal sakte hain.",
+        settingsPath: "/inventory",
+        tags: ["barcode", "labels", "stickers", "thermal roll", "a4 sheet", "inventory"],
+        severity: "low"
       }
     ],
     relatedPages: [
@@ -872,6 +888,25 @@ export const SUPPORT_KNOWLEDGE_BASE: SupportPageGuide[] = [
         settingsPath: "/team",
         tags: ["team", "invite", "login", "duplicate", "wage", "daily rate", "sync", "staff"],
         severity: "medium"
+      },
+      {
+        id: "rbac_4way_and_deep_actions_sop",
+        symptom: "Admin wants to hide cost prices, restrict maximum discount %, or mask customer mobile numbers for cashiers/staff",
+        symptomHindi: "Staff se khareed daam (Cost Price) chhupana hai, discount limit lagani hai ya phone number mask karna hai",
+        rootCause: "Admin needs guidance on using 4-Way Access Levels (No Access 🔴, Read Only 🔵, Read & Write 🟢, Full Access 🟣) and Petpooja Deep Action controls in /settings?tab=roles.",
+        agentSteps: [
+          "Instruct Admin to navigate to /settings?tab=roles.",
+          "In the matrix, select desired level for each module: No Access, Read Only, Read & Write, or Full Access.",
+          "Scroll down to 'Deep Action Controls' section for that role.",
+          "Toggle ON 'Hide Cost Price from Staff' so staff only see Selling Price.",
+          "Set 'Max Discount % Allowed' (e.g. 5% or 10%).",
+          "Toggle ON 'Mask Customer Phone Numbers' so counter staff see '98765*****'.",
+          "Click 'Save Role Permissions'."
+        ],
+        customerScript: "Namaste! /settings?tab=roles me jakar aap har role ke liye 4-Way permissions (No Access, Read Only, Read & Write, Full Access) set kar sakte hain. Saath hi neeche Deep Action Switches me 'Hide Cost Price', 'Max Discount %' aur 'Mask Phone Number' ko ON karke staff ko restricted view de sakte hain.",
+        settingsPath: "/settings?tab=roles",
+        tags: ["rbac", "roles", "hide cost price", "max discount", "mask phone", "permissions", "access control"],
+        severity: "medium"
       }
     ],
     relatedPages: [
@@ -1078,6 +1113,142 @@ export const SUPPORT_KNOWLEDGE_BASE: SupportPageGuide[] = [
       { label: "OS Settings (Roles & RBAC)", route: "/settings/roles" }
     ],
     searchKeywords: ["marketplace", "modules", "add-on", "suite", "solar", "store", "property", "activate", "purchase", "trial", "subscribe", "upgrade"]
+  },
+  {
+    id: "fixed_expenses",
+    title: "Fixed Overheads & 1-Click Month Close",
+    group: "Finance & Operations",
+    route: "/fixed-expenses",
+    iconName: "Coins",
+    summary: "Manage recurring monthly overheads (rent, bills, EMIs, salaries) with auto-posting, 1-Click Month Close, payee/bank linking, and budget pie-chart.",
+    summaryHindi: "Dukaan aur office ke regular kharche (kiraya, bijli, EMI, salary) manage karne, 1-click me cashbook me dalne, aur pie-chart dekhne ke liye.",
+    customerJourney: [
+      "Owner/Accountant sets up recurring overheads: Rent, Electricity, Internet, EMIs, Salaries, and Subscriptions.",
+      "Links each expense to Payee name, phone number, and linked Bank Account (HDFC, SBI, Cash Counter, UPI QR).",
+      "Attaches bill photo or rent agreement PDF for statutory audit and instant 1-click preview.",
+      "Reviews monthly budget distribution via interactive Recharts Donut Pie Chart across 6 categories.",
+      "At month end, uses '1-Click Month Close / Bulk Pay All Dues' to approve and auto-debit all regular overheads to the daily cashbook at once."
+    ],
+    keyFrontendControls: [
+      { label: "1-Click Month Close Button", actionDescription: "Approves and batch-posts all pending regular monthly expenses into the cashbook." },
+      { label: "Auto-Post Toggle Switch", actionDescription: "When enabled, marks overhead for automatic monthly cycle settlement." },
+      { label: "Payee & Bank Account Selector", actionDescription: "Associates payee phone (with click-to-call) and linked payment bank." },
+      { label: "Attachment Upload & Preview", actionDescription: "Stores receipts/agreements with instant modal preview." },
+      { label: "Category Manage Link", actionDescription: "Opens inline category manager synced with Settings > Master Data." }
+    ],
+    commonIssues: [
+      {
+        id: "fixed_exp_bulk_pay_duplicate",
+        symptom: "Will 1-Click Month Close create duplicate debit entries in Cashbook?",
+        symptomHindi: "Kya 1-Click Month Close karne se cashbook me do-do baar entry ho sakti hai?",
+        rootCause: "System includes cycle idempotency guard: expenses already marked as 'Paid' in the current monthly cycle are automatically excluded from the pending batch list.",
+        agentSteps: [
+          "Explain that Biztrix checks lastPaidDate and frequency to ensure each expense is only paid once per cycle.",
+          "In the Bulk Pay dialog, only pending dues are selected by default.",
+          "If a user wants to view posted transactions, they can open /daily-entries where entries appear with source tag 'fixed_overhead_bulk'."
+        ],
+        customerScript: "Aap nishchint rahein, Biztrix ka 1-Click Month Close engine har kharche ke billing cycle ko track karta hai. Jo kharche is mahine pehle se paid hain, system unhe duplicate debit nahi karta.",
+        settingsPath: "/fixed-expenses",
+        tags: ["fixed expenses", "month close", "bulk pay", "cashbook", "duplicate", "overhead"],
+        severity: "low"
+      },
+      {
+        id: "fixed_exp_custom_category_sync",
+        symptom: "How to add custom category (e.g. Marketing, Legal, Fuel) in Fixed Expenses?",
+        symptomHindi: "Fixed Expenses me nayi custom category kaise add karein jo Master Data me bhi dikhe?",
+        rootCause: "User wants to manage overhead categories from popup or Master Data tab.",
+        agentSteps: [
+          "In /fixed-expenses 'Add Overhead' popup, click 'Manage' next to Category.",
+          "Type the new category name and click 'Add'. It immediately becomes available in the dropdown and updates Settings > Master Data tab.",
+          "Alternatively, open /settings?tab=master and find the 'Fixed Overhead Categories' card to add or remove categories."
+        ],
+        customerScript: "Aap Fixed Overhead popup me Category ke samne 'Manage' par click karke turant nayi category add kar sakte hain. Yeh category Settings > Master Data tab me bhi permanently sync ho jati hai.",
+        settingsPath: "/fixed-expenses",
+        tags: ["category", "master data", "overhead", "custom", "settings"],
+        severity: "medium"
+      },
+      {
+        id: "fixed_exp_agreement_preview",
+        symptom: "How to attach and view rent agreement or electricity bills?",
+        symptomHindi: "Makan Malik ka rent agreement ya bijli ka bill kaise attach karein aur dekhein?",
+        rootCause: "Customer wants paperless record keeping for recurring commitments.",
+        agentSteps: [
+          "In Add or Edit Fixed Overhead popup, click 'Upload Receipt / Agreement (PDF, PNG, JPG)'.",
+          "Choose document from device.",
+          "Once saved, an attachment badge appears in the overhead row; clicking it opens the full Document Preview modal."
+        ],
+        customerScript: "Har fixed expense me aap 'Upload Receipt / Agreement' par click karke bill ya rent agreement attach kar sakte hain. Table me attachment badge par click karte hi instant preview open ho jayega.",
+        settingsPath: "/fixed-expenses",
+        tags: ["attachment", "rent agreement", "bill", "receipt", "preview", "pdf"],
+        severity: "low"
+      }
+    ],
+    relatedPages: [
+      { label: "Daily Cashbook", route: "/daily-entries" },
+      { label: "Accounting Pro", route: "/accounting" },
+      { label: "Master Data Settings", route: "/settings?tab=master" }
+    ],
+    searchKeywords: ["fixed expenses", "rent", "electricity", "overhead", "month close", "auto post", "bulk pay", "pie chart", "burn rate"]
+  },
+  {
+    id: "quotations_estimates",
+    title: "Quotations & Estimates Engine",
+    group: "Sales & Billing",
+    route: "/quotations",
+    iconName: "FileText",
+    summary: "Generate GST-compliant price estimates, preview A4 layouts, share via 1-click WhatsApp, and convert approved quotes to invoices.",
+    summaryHindi: "Customer ke liye GST quotation banane, A4 print preview dekhne, WhatsApp bhejne, aur 1 click me bill me badalne ke liye.",
+    customerJourney: [
+      "Sales agent or cashier creates a formal quote for prospective customer via Quick Quote or standard builder.",
+      "Reviews itemized quantities, HSN, price discounts, and GST slabs.",
+      "Opens Quotation Preview modal to view official print-ready A4 document.",
+      "Sends quote directly to customer WhatsApp via 1-click WhatsApp share.",
+      "When customer confirms, clicks 'Convert to Bill' which loads quote items directly into POS counter `/billing?quoteId=...`."
+    ],
+    keyFrontendControls: [
+      { label: "Quick Quote Button", actionDescription: "Instant on-page modal for lightning-fast estimates without page navigation." },
+      { label: "Quotation Preview Modal", actionDescription: "Renders standard A4 document with tax summary, terms, and print button." },
+      { label: "1-Click WhatsApp Share", actionDescription: "Sends pre-formatted estimate summary with WhatsApp direct intent." },
+      { label: "Convert to Bill Button", actionDescription: "Seamlessly bridges approved quote into final GST POS bill." }
+    ],
+    commonIssues: [
+      {
+        id: "quote_whatsapp_share_sop",
+        symptom: "WhatsApp estimate message does not send or opens blank web page",
+        symptomHindi: "WhatsApp par estimate share nahi ho raha ya link open nahi ho rahi",
+        rootCause: "Customer phone number was missing country code or entered with invalid characters.",
+        agentSteps: [
+          "Ensure customer phone number is 10 digits without spaces or leading +91.",
+          "Click 'Share on WhatsApp' in the Quotation Preview modal.",
+          "Browser will trigger official WhatsApp Web or mobile app intent with pre-filled quote summary."
+        ],
+        customerScript: "Namaste! Quotation preview me 'Share on WhatsApp' button par click karein. Kripya dhyan rakhein ki customer ka 10-digit mobile number sahi bhara ho.",
+        settingsPath: "/quotations",
+        tags: ["quotation", "whatsapp", "share", "estimate", "preview"],
+        severity: "low"
+      },
+      {
+        id: "quote_convert_to_bill_stock_sop",
+        symptom: "Does creating or converting a quotation reduce product stock immediately?",
+        symptomHindi: "Quotation banane se kya stock turant kam ho jata hai?",
+        rootCause: "Customer wants clarity on quotation vs invoice stock deduction behavior.",
+        agentSteps: [
+          "Clarify that creating a Quotation does NOT deduct inventory stock (it is an estimate only).",
+          "Stock is only atomically deducted when the quotation is converted and saved as a final Bill in /billing.",
+          "This ensures accurate stock accounting without blocking items for unconfirmed leads."
+        ],
+        customerScript: "Quotation sirf ek estimate hota hai, isse stock deduct nahi hota. Stock tabhi deduct hota hai jab aap quote ko 'Convert to Bill' karke final GST bill save karte hain.",
+        settingsPath: "/quotations",
+        tags: ["quotation", "convert to bill", "stock", "inventory", "estimate"],
+        severity: "medium"
+      }
+    ],
+    relatedPages: [
+      { label: "Billing POS", route: "/billing" },
+      { label: "Invoices & E-Way", route: "/invoices" },
+      { label: "CRM & Leads", route: "/leads" }
+    ],
+    searchKeywords: ["quotation", "estimate", "quote to bill", "whatsapp quote", "quick quote", "a4 preview"]
   }
 ];
 

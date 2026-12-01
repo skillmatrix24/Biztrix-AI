@@ -534,7 +534,13 @@ service cloud.firestore {
 
       // FIXED EXPENSES & SYSTEM TRANSACTIONS
       match /fixedExpenses/{expenseId} {
-        allow read, write: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow write: if isBusinessMember(businessId) || isPlatformOwner();
+      }
+
+      match /fixed_expenses/{expenseId} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow write: if isBusinessMember(businessId) || isPlatformOwner();
       }
 
       match /transactions/{txId} {
