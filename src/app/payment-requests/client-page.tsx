@@ -79,8 +79,19 @@ import {
   useUser, 
   addDocumentNonBlocking, 
   updateDocumentNonBlocking, 
+  deleteDocumentNonBlocking,
   useDoc 
 } from "@/firebase";
+import { 
+  AlertDialog, 
+  AlertDialogAction, 
+  AlertDialogCancel, 
+  AlertDialogContent, 
+  AlertDialogDescription, 
+  AlertDialogFooter, 
+  AlertDialogHeader, 
+  AlertDialogTitle 
+} from "@/components/ui/alert-dialog";
 import { collection, query, orderBy, doc, serverTimestamp, where, increment, addDoc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn, getCurrencySymbol } from "@/lib/utils";
@@ -90,14 +101,20 @@ import {
   PAYMENT_MODES,
   DEFAULT_DISBURSEMENT_ACCOUNTS,
   EXPENSE_DEPARTMENTS,
+  STAFF_REQUEST_CATEGORIES,
+  getRequestCategoryLabel,
   generateVoucherNumber,
   buildUpiDeepLink,
   validateDisbursementInput,
   computePaymentRequestAnalytics,
   buildPaymentRequestsCsv,
+  isStaffSelfRequest,
+  filterRequestsForUser,
+  canUserManagePaymentRequest,
   type PaymentRequestPriority,
   type PaymentMode,
-  type PaymentRequestStatus
+  type PaymentRequestStatus,
+  type StaffRequestCategory
 } from "@/lib/payment-requests";
 
 const RECIPIENT_TYPES = [
@@ -105,6 +122,25 @@ const RECIPIENT_TYPES = [
   { id: 'vendor', label: 'Registered Vendor', icon: Truck, color: 'text-orange-600' },
   { id: 'direct_purchase', label: 'Direct Purchase', icon: ShoppingBag, color: 'text-green-600' },
 ];
+
+function RequestCategoryBadge({ category }: { category?: StaffRequestCategory | string }) {
+  if (!category) return null;
+  const label = getRequestCategoryLabel(category);
+  const colorClass =
+    category === "salary_advance"
+      ? "bg-purple-50 text-purple-700 border-purple-200"
+      : category === "reimbursement"
+      ? "bg-blue-50 text-blue-700 border-blue-200"
+      : category === "operational"
+      ? "bg-amber-50 text-amber-700 border-amber-200"
+      : "bg-slate-100 text-slate-700 border-slate-200";
+
+  return (
+    <span className={cn("inline-flex items-center text-[10px] font-semibold px-2 py-0.5 rounded-full border", colorClass)}>
+      {label}
+    </span>
+  );
+}
 
 export default function PaymentRequestsPage() {
   const firestore = useFirestore();
@@ -161,6 +197,7 @@ export default function PaymentRequestsPage() {
   const [isAddOpen, setIsAddOpen] = useState(false);
 
   // Form State: New Request
+  const [requestCategory, setRequestCategory] = useState<StaffRequestCategory>("salary_advance");
   const [recipientType, setRecipientType] = useState<string>("staff");
   const [recipientId, setRecipientId] = useState("");
   const [amount, setAmount] = useState("");
@@ -187,18 +224,30 @@ export default function PaymentRequestsPage() {
   const [rejectingRequest, setRejectingRequest] = useState<any | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
 
+  // Dialog State: Delete Modal (Admin only)
+  const [deletingRequest, setDeletingRequest] = useState<any | null>(null);
+
+  // Dialog State: Cancel Modal (Staff on pending self-request)
+  const [cancellingRequest, setCancellingRequest] = useState<any | null>(null);
+
   // Dialog State: View & Print Voucher Modal
   const [viewingVoucher, setViewingVoucher] = useState<any | null>(null);
   const [zoomedImage, setZoomedImage] = useState<string | null>(null);
 
   const currencySymbol = getCurrencySymbol(business?.currency);
 
-  // Dynamic Analytics KPIs
-  const stats = useMemo(() => computePaymentRequestAnalytics(requests), [requests]);
+  // Row-level data isolation: Admin sees all, Staff/Members see ONLY their own requests
+  const visibleRequests = useMemo(
+    () => filterRequestsForUser(requests, isAdmin, user?.uid),
+    [requests, isAdmin, user?.uid]
+  );
+
+  // Dynamic Analytics KPIs computed on user's visible requests
+  const stats = useMemo(() => computePaymentRequestAnalytics(visibleRequests), [visibleRequests]);
 
   // Filtered requests
   const filteredRequests = useMemo(() => {
-    return requests.filter((r: any) => {
+    return visibleRequests.filter((r: any) => {
       const q = searchTerm.toLowerCase().trim();
       const voucherNo = generateVoucherNumber(r.id, r.createdAt?.toDate?.()?.toISOString()).toLowerCase();
       const matchesSearch =
@@ -216,13 +265,14 @@ export default function PaymentRequestsPage() {
       if (activeTab === "approved" && r.status !== "approved") return false;
       if (activeTab === "partial" && r.status !== "partially_approved") return false;
       if (activeTab === "rejected" && r.status !== "rejected") return false;
+      if (activeTab === "cancelled" && r.status !== "cancelled") return false;
 
       // Department filter
       if (selectedDeptFilter !== "all" && r.department !== selectedDeptFilter) return false;
 
       return true;
     });
-  }, [requests, searchTerm, activeTab, selectedDeptFilter]);
+  }, [visibleRequests, searchTerm, activeTab, selectedDeptFilter]);
 
   // Handle Bill Receipt file upload
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -256,6 +306,7 @@ export default function PaymentRequestsPage() {
     setPurpose("");
     setRecipientId("");
     setDirectPurchaseName("");
+    setRequestCategory("salary_advance");
     setDepartment(EXPENSE_DEPARTMENTS[0]);
     setPriority("normal");
     setPreferredMode("UPI / QR");
@@ -277,42 +328,59 @@ export default function PaymentRequestsPage() {
       });
       return;
     }
-    if ((recipientType === "staff" || recipientType === "vendor") && !recipientId) {
-      toast({
-        title: "Recipient Required",
-        description: "Please choose a staff member or registered vendor.",
-        variant: "destructive",
-      });
-      return;
-    }
 
+    let actualRecipientType: "staff" | "vendor" | "direct_purchase" = "staff";
+    let actualRecipientId = "";
     let rName = "";
     let autoUpi = recipientUpiId.trim();
     let autoBank = recipientBankDetails.trim();
 
-    if (recipientType === "staff") {
-      const target = staffList.find((s) => s.id === recipientId);
-      rName = target?.name || "Staff Member";
-      if (!autoUpi && target?.upiId) autoUpi = target.upiId;
-      if (!autoBank && target?.bankDetails) autoBank = target.bankDetails;
-    } else if (recipientType === "vendor") {
-      const target = vendorList.find((v) => v.id === recipientId);
-      rName = target?.name || "Registered Vendor";
-      if (!autoUpi && target?.upiId) autoUpi = target.upiId;
-      if (!autoBank && target?.bankDetails) autoBank = target.bankDetails;
+    if (!isAdmin) {
+      // Non-admin staff or member is strictly locked to self-request
+      actualRecipientType = "staff";
+      actualRecipientId = user.uid;
+      rName = profile?.name || user.email || "Staff Member";
+      if (!autoUpi && profile?.upiId) autoUpi = profile.upiId;
+      if (!autoBank && profile?.bankDetails) autoBank = profile.bankDetails;
     } else {
-      rName = directPurchaseLabel.trim() || "Direct Purchase";
+      actualRecipientType = recipientType as any;
+      if ((actualRecipientType === "staff" || actualRecipientType === "vendor") && !recipientId) {
+        toast({
+          title: "Recipient Required",
+          description: "Please choose a staff member or registered vendor.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      if (actualRecipientType === "staff") {
+        actualRecipientId = recipientId;
+        const target = staffList.find((s) => s.id === recipientId);
+        rName = target?.name || "Staff Member";
+        if (!autoUpi && target?.upiId) autoUpi = target.upiId;
+        if (!autoBank && target?.bankDetails) autoBank = target.bankDetails;
+      } else if (actualRecipientType === "vendor") {
+        actualRecipientId = recipientId;
+        const target = vendorList.find((v) => v.id === recipientId);
+        rName = target?.name || "Registered Vendor";
+        if (!autoUpi && target?.upiId) autoUpi = target.upiId;
+        if (!autoBank && target?.bankDetails) autoBank = target.bankDetails;
+      } else {
+        actualRecipientId = "";
+        rName = directPurchaseLabel.trim() || "Direct Purchase";
+      }
     }
 
     const requestData = {
       businessId,
       requesterId: user.uid,
       requesterName: profile?.name || user.email || "Team Member",
-      recipientType,
-      recipientId: recipientType === "direct_purchase" ? "" : recipientId,
+      recipientType: actualRecipientType,
+      recipientId: actualRecipientId,
       recipientName: rName,
       recipientUpiId: autoUpi || null,
       recipientBankDetails: autoBank || null,
+      requestCategory,
       amount: cleanAmount,
       purpose: purpose.trim(),
       department,
@@ -329,7 +397,7 @@ export default function PaymentRequestsPage() {
           byUid: user.uid,
           timestamp: new Date().toISOString(),
           amount: cleanAmount,
-          note: purpose.trim(),
+          note: `[${getRequestCategoryLabel(requestCategory)}] ${purpose.trim()}`,
         },
       ],
     };
@@ -342,7 +410,7 @@ export default function PaymentRequestsPage() {
         businessId,
         recipientId: business.ownerId,
         title: priority === "urgent" ? "🚨 Urgent Payment Request" : "New Payment Request",
-        message: `${profile?.name || "Team member"} requested ${currencySymbol}${cleanAmount.toLocaleString("en-IN")} for ${rName} (${department})`,
+        message: `${profile?.name || "Team member"} requested ${currencySymbol}${cleanAmount.toLocaleString("en-IN")} (${getRequestCategoryLabel(requestCategory)}) for ${rName}`,
         type: "payment",
         isRead: false,
         createdAt: serverTimestamp(),
@@ -354,6 +422,42 @@ export default function PaymentRequestsPage() {
     toast({
       title: "Payment Request Initiated",
       description: "Submitted for admin audit and ledger approval.",
+    });
+  };
+
+  // Staff Cancel Handler
+  const handleCancelRequest = () => {
+    if (!businessId || !user?.uid || !cancellingRequest) return;
+    const requestRef = doc(firestore, "businesses", businessId, "paymentRequests", cancellingRequest.id);
+    const auditTrail = Array.isArray(cancellingRequest.auditTrail) ? [...cancellingRequest.auditTrail] : [];
+    auditTrail.push({
+      action: "cancelled",
+      byName: profile?.name || "Requester",
+      byUid: user.uid,
+      timestamp: new Date().toISOString(),
+      note: "Cancelled and withdrawn by requester",
+    });
+
+    updateDocumentNonBlocking(requestRef, {
+      status: "cancelled",
+      auditTrail,
+    });
+
+    setCancellingRequest(null);
+    toast({
+      title: "Request Cancelled",
+      description: "Your payment request has been withdrawn.",
+    });
+  };
+
+  // Admin Delete Handler
+  const handleDeleteRequest = () => {
+    if (!businessId || !isAdmin || !deletingRequest) return;
+    deleteDocumentNonBlocking(doc(firestore, "businesses", businessId, "paymentRequests", deletingRequest.id));
+    setDeletingRequest(null);
+    toast({
+      title: "Request Deleted",
+      description: "Payment request record has been permanently removed.",
     });
   };
 
@@ -590,6 +694,15 @@ export default function PaymentRequestsPage() {
         icon={Handshake}
         actions={
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
+            {isAdmin ? (
+              <Badge className="bg-slate-900 text-white text-[11px] font-semibold gap-1 py-1 px-3 h-10 rounded-xl justify-center shadow-xs">
+                <ShieldCheck className="h-3.5 w-3.5" /> Admin Executive View
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[11px] font-semibold gap-1 py-1 px-3 h-10 rounded-xl justify-center">
+                <Users className="h-3.5 w-3.5" /> My Requests Only
+              </Badge>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -613,91 +726,149 @@ export default function PaymentRequestsPage() {
                       <Handshake className="h-5 w-5 text-white" />
                     </div>
                     <div>
-                      <DialogTitle className="text-base sm:text-lg font-bold">Initiate Fund Request</DialogTitle>
+                      <DialogTitle className="text-base sm:text-lg font-bold">
+                        {isAdmin ? "Initiate Fund Request" : "Submit Payment / Advance Request"}
+                      </DialogTitle>
                       <DialogDescription className="text-slate-300 text-xs mt-0.5">
-                        Submit a payout request with bill proof for admin approval and ledger sync
+                        {isAdmin
+                          ? "Submit a payout request with bill proof for admin approval and ledger sync"
+                          : "Request salary advance, reimbursement, or urgent operational expense directly from admin"}
                       </DialogDescription>
                     </div>
                   </div>
                 </DialogHeader>
 
                 <div className="p-4 sm:p-6 space-y-4 overflow-y-auto flex-1 bg-white text-left">
-                  {/* Recipient Type */}
+                  {/* Non-Admin Staff Lock Banner */}
+                  {!isAdmin ? (
+                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2.5">
+                          <div className="h-9 w-9 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0">
+                            {profile?.name?.charAt(0) || "S"}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-900 truncate">
+                              {profile?.name || user?.email} (You)
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Payee: Staff Self-Service Request • {profile?.role || "Staff"}
+                            </p>
+                          </div>
+                        </div>
+                        <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[10px] font-semibold shrink-0">
+                          Self Payee
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-slate-600 bg-white p-2 rounded-lg border border-slate-100">
+                        🔒 Payee details are locked to your profile. This request will be routed directly to company admin for review and disbursement.
+                      </p>
+                    </div>
+                  ) : (
+                    /* Admin Payee Type Selection */
+                    <div className="space-y-2">
+                      <Label className="text-xs font-semibold text-slate-700">Payment Payee Type</Label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {RECIPIENT_TYPES.map((type) => (
+                          <button
+                            type="button"
+                            key={type.id}
+                            onClick={() => {
+                              setRecipientType(type.id);
+                              setRecipientId("");
+                            }}
+                            className={cn(
+                              "p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all text-center",
+                              recipientType === type.id
+                                ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            )}
+                          >
+                            <type.icon className={cn("h-4 w-4", recipientType === type.id ? "text-white" : "text-slate-500")} />
+                            <span className="text-[11px] font-semibold">{type.label}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Request Purpose Category */}
                   <div className="space-y-2">
-                    <Label className="text-xs font-semibold text-slate-700">Payment Payee Type</Label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {RECIPIENT_TYPES.map((type) => (
+                    <Label className="text-xs font-semibold text-slate-700">Request Purpose Category</Label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {STAFF_REQUEST_CATEGORIES.map((cat) => (
                         <button
+                          key={cat.id}
                           type="button"
-                          key={type.id}
-                          onClick={() => {
-                            setRecipientType(type.id);
-                            setRecipientId("");
-                          }}
+                          onClick={() => setRequestCategory(cat.id)}
                           className={cn(
-                            "p-2.5 rounded-xl border flex flex-col items-center gap-1.5 transition-all text-center",
-                            recipientType === type.id
+                            "p-2.5 rounded-xl border text-left flex flex-col gap-0.5 transition-all",
+                            requestCategory === cat.id
                               ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                              : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                           )}
                         >
-                          <type.icon className={cn("h-4 w-4", recipientType === type.id ? "text-white" : "text-slate-500")} />
-                          <span className="text-[11px] font-semibold">{type.label}</span>
+                          <span className="text-xs font-bold leading-tight">{cat.label}</span>
+                          <span className={cn("text-[10px] leading-tight", requestCategory === cat.id ? "text-slate-300" : "text-slate-500")}>
+                            {cat.hindiLabel}
+                          </span>
                         </button>
                       ))}
                     </div>
                   </div>
 
-                  {/* Recipient Picker */}
-                  <div className="space-y-3">
-                    {recipientType === "staff" && (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold text-slate-700">Select Staff Member</Label>
-                        <Select value={recipientId} onValueChange={setRecipientId}>
-                          <SelectTrigger className="h-10 rounded-xl border-slate-200 text-xs">
-                            <SelectValue placeholder="Choose staff member" />
-                          </SelectTrigger>
-                          <SelectContent className="rounded-xl">
-                            {staffList.map((s) => (
-                              <SelectItem key={s.id} value={s.id} className="text-xs">
-                                {s.name} ({s.role}) {s.upiId ? `• UPI: ${s.upiId}` : ""}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    )}
+                  {/* Recipient Picker (For Admin Only) */}
+                  {isAdmin && (
+                    <div className="space-y-3">
+                      {recipientType === "staff" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold text-slate-700">Select Staff Member</Label>
+                          <Select value={recipientId} onValueChange={setRecipientId}>
+                            <SelectTrigger className="h-10 rounded-xl border-slate-200 text-xs">
+                              <SelectValue placeholder="Choose staff member" />
+                            </SelectTrigger>
+                            <SelectContent className="rounded-xl">
+                              {staffList.map((s) => (
+                                <SelectItem key={s.id} value={s.id} className="text-xs">
+                                  {s.name} ({s.role}) {s.upiId ? `• UPI: ${s.upiId}` : ""}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
 
-                    {recipientType === "vendor" && (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold text-slate-700">Select Registered Vendor</Label>
-                        <Select value={recipientId} onValueChange={setRecipientId}>
-                          <SelectTrigger className="h-10 rounded-xl border-slate-200 text-xs">
-                            <SelectValue placeholder="Choose supplier" />
-                          </SelectTrigger>
-                          <SelectContent className="rounded-xl">
-                            {vendorList.map((v) => (
-                              <SelectItem key={v.id} value={v.id} className="text-xs">
-                                {v.name} • Pending Bal: {currencySymbol}{Number(v.pendingBalance || 0).toLocaleString("en-IN")}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    )}
+                      {recipientType === "vendor" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold text-slate-700">Select Registered Vendor</Label>
+                          <Select value={recipientId} onValueChange={setRecipientId}>
+                            <SelectTrigger className="h-10 rounded-xl border-slate-200 text-xs">
+                              <SelectValue placeholder="Choose supplier" />
+                            </SelectTrigger>
+                            <SelectContent className="rounded-xl">
+                              {vendorList.map((v) => (
+                                <SelectItem key={v.id} value={v.id} className="text-xs">
+                                  {v.name} • Pending Bal: {currencySymbol}{Number(v.pendingBalance || 0).toLocaleString("en-IN")}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      )}
 
-                    {recipientType === "direct_purchase" && (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-semibold text-slate-700">Payee / Vendor Name</Label>
-                        <Input
-                          placeholder="e.g. Ramesh Hardware, Sharma Sweets, City Stationery"
-                          value={directPurchaseLabel}
-                          onChange={(e) => setDirectPurchaseName(e.target.value)}
-                          className="h-10 rounded-xl border-slate-200 text-xs"
-                        />
-                      </div>
-                    )}
-                  </div>
+                      {recipientType === "direct_purchase" && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-semibold text-slate-700">Payee / Vendor Name</Label>
+                          <Input
+                            placeholder="e.g. Ramesh Hardware, Sharma Sweets, City Stationery"
+                            value={directPurchaseLabel}
+                            onChange={(e) => setDirectPurchaseName(e.target.value)}
+                            className="h-10 rounded-xl border-slate-200 text-xs"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Amount and Priority */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -981,152 +1152,185 @@ export default function PaymentRequestsPage() {
                   </TableCell>
                 </TableRow>
               ) : (
-                filteredRequests.map((req: any) => {
-                  const typeInfo = RECIPIENT_TYPES.find((t) => t.id === req.recipientType) || RECIPIENT_TYPES[0];
-                  const voucherNo = generateVoucherNumber(req.id, req.createdAt?.toDate?.()?.toISOString());
-                  const isUrgent = req.priority === "urgent";
+              filteredRequests.map((req: any) => {
+                const typeInfo = RECIPIENT_TYPES.find((t) => t.id === req.recipientType) || RECIPIENT_TYPES[0];
+                const voucherNo = generateVoucherNumber(req.id, req.createdAt?.toDate?.()?.toISOString());
+                const isUrgent = req.priority === "urgent";
+                const perms = canUserManagePaymentRequest(isAdmin, req, user?.uid);
 
-                  return (
-                    <TableRow key={req.id} className="hover:bg-slate-50/70 transition-colors">
-                      {/* Voucher & Date */}
-                      <TableCell className="pl-6 py-3.5">
-                        <div className="flex flex-col">
-                          <span className="text-xs font-mono font-bold text-slate-900 tracking-tight">
-                            {voucherNo}
-                          </span>
-                          <span className="text-[11px] text-slate-500 mt-0.5">
-                            {req.createdAt?.toDate?.()?.toLocaleDateString("en-IN") || "Recently"} • By {req.requesterName}
-                          </span>
+                return (
+                  <TableRow key={req.id} className="hover:bg-slate-50/70 transition-colors">
+                    {/* Voucher & Date */}
+                    <TableCell className="pl-6 py-3.5">
+                      <div className="flex flex-col gap-1">
+                        <span className="text-xs font-mono font-bold text-slate-900 tracking-tight">
+                          {voucherNo}
+                        </span>
+                        <span className="text-[11px] text-slate-500">
+                          {req.createdAt?.toDate?.()?.toLocaleDateString("en-IN") || "Recently"} • By {req.requesterName}
+                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                          {req.requestCategory && <RequestCategoryBadge category={req.requestCategory} />}
                           {isUrgent && (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded mt-1 w-max">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded">
                               🚨 Urgent
                             </span>
                           )}
                         </div>
-                      </TableCell>
+                      </div>
+                    </TableCell>
 
-                      {/* Payee */}
-                      <TableCell>
-                        <div className="flex items-center gap-2.5">
-                          <div className="h-8 w-8 rounded-lg flex items-center justify-center bg-slate-100 text-slate-700 shrink-0">
-                            <typeInfo.icon className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold text-slate-900 truncate max-w-[160px]">
-                              {req.recipientName}
-                            </p>
-                            <p className="text-[11px] text-slate-500 capitalize">
-                              {req.recipientType?.replace("_", " ")}
-                              {req.recipientUpiId ? ` • ${req.recipientUpiId}` : ""}
-                            </p>
-                          </div>
+                    {/* Payee */}
+                    <TableCell>
+                      <div className="flex items-center gap-2.5">
+                        <div className="h-8 w-8 rounded-lg flex items-center justify-center bg-slate-100 text-slate-700 shrink-0">
+                          <typeInfo.icon className="h-4 w-4" />
                         </div>
-                      </TableCell>
-
-                      {/* Reason & Dept */}
-                      <TableCell>
-                        <div className="space-y-0.5 max-w-[200px]">
-                          <p className="text-xs text-slate-800 line-clamp-1 font-medium">{req.purpose}</p>
-                          <span className="inline-block text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
-                            {req.department || "General"}
-                          </span>
-                          {req.attachmentUrl && (
-                            <button
-                              type="button"
-                              onClick={() => setZoomedImage(req.attachmentUrl)}
-                              className="text-[10px] text-primary hover:underline flex items-center gap-0.5 font-semibold mt-0.5"
-                            >
-                              <Paperclip className="h-2.5 w-2.5" /> View Bill Proof
-                            </button>
-                          )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate max-w-[160px]">
+                            {req.recipientName}
+                          </p>
+                          <p className="text-[11px] text-slate-500 capitalize">
+                            {req.recipientType?.replace("_", " ")}
+                            {req.recipientUpiId ? ` • ${req.recipientUpiId}` : ""}
+                          </p>
                         </div>
-                      </TableCell>
+                      </div>
+                    </TableCell>
 
-                      {/* Requested Amount */}
-                      <TableCell className="text-right font-mono tabular-nums font-bold text-xs text-slate-900">
-                        {currencySymbol}{Number(req.amount || 0).toLocaleString("en-IN")}
-                      </TableCell>
-
-                      {/* Disbursed Amount */}
-                      <TableCell className="text-right font-mono tabular-nums text-xs font-semibold">
-                        {req.status === "approved" ? (
-                          <span className="text-emerald-700">
-                            {currencySymbol}{Number(req.approvedAmount || req.amount || 0).toLocaleString("en-IN")}
-                          </span>
-                        ) : req.status === "partially_approved" ? (
-                          <div className="flex flex-col items-end">
-                            <span className="text-emerald-700">
-                              {currencySymbol}{Number(req.approvedAmount || 0).toLocaleString("en-IN")}
-                            </span>
-                            <span className="text-[10px] text-slate-400">
-                              Due: {currencySymbol}{Number(req.remainingAmount || 0).toLocaleString("en-IN")}
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-400">-</span>
-                        )}
-                      </TableCell>
-
-                      {/* Status */}
-                      <TableCell className="text-center">
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "text-[11px] font-semibold px-2 py-0.5 rounded-full capitalize",
-                            req.status === "approved"
-                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              : req.status === "partially_approved"
-                              ? "bg-sky-50 text-sky-700 border-sky-200"
-                              : req.status === "rejected"
-                              ? "bg-rose-50 text-rose-700 border-rose-200"
-                              : "bg-amber-50 text-amber-700 border-amber-200"
-                          )}
-                        >
-                          {req.status === "partially_approved" ? "Partially Paid" : req.status}
-                        </Badge>
-                      </TableCell>
-
-                      {/* Actions */}
-                      <TableCell className="pr-6 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
+                    {/* Reason & Dept */}
+                    <TableCell>
+                      <div className="space-y-0.5 max-w-[200px]">
+                        <p className="text-xs text-slate-800 line-clamp-1 font-medium">{req.purpose}</p>
+                        <span className="inline-block text-[10px] text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded font-medium">
+                          {req.department || "General"}
+                        </span>
+                        {req.attachmentUrl && (
+                          <button
                             type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => setViewingVoucher(req)}
-                            title="View / Print Payment Voucher"
-                            className="h-8 px-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 gap-1"
+                            onClick={() => setZoomedImage(req.attachmentUrl)}
+                            className="text-[10px] text-primary hover:underline flex items-center gap-0.5 font-semibold mt-0.5"
                           >
-                            <FileText className="h-3.5 w-3.5" /> Voucher
-                          </Button>
+                            <Paperclip className="h-2.5 w-2.5" /> View Bill Proof
+                          </button>
+                        )}
+                      </div>
+                    </TableCell>
 
-                          {req.status === "pending" && isAdmin && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-8 px-2.5 rounded-lg text-xs font-semibold text-rose-700 border-rose-200 hover:bg-rose-50"
-                                onClick={() => {
-                                  setRejectingRequest(req);
-                                  setRejectionReason("");
-                                }}
-                              >
-                                Reject
-                              </Button>
-                              <Button
-                                size="sm"
-                                className="h-8 px-3 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
-                                onClick={() => openApproveModal(req)}
-                              >
-                                Approve & Pay
-                              </Button>
-                            </>
-                          )}
+                    {/* Requested Amount */}
+                    <TableCell className="text-right font-mono tabular-nums font-bold text-xs text-slate-900">
+                      {currencySymbol}{Number(req.amount || 0).toLocaleString("en-IN")}
+                    </TableCell>
+
+                    {/* Disbursed Amount */}
+                    <TableCell className="text-right font-mono tabular-nums text-xs font-semibold">
+                      {req.status === "approved" ? (
+                        <span className="text-emerald-700">
+                          {currencySymbol}{Number(req.approvedAmount || req.amount || 0).toLocaleString("en-IN")}
+                        </span>
+                      ) : req.status === "partially_approved" ? (
+                        <div className="flex flex-col items-end">
+                          <span className="text-emerald-700">
+                            {currencySymbol}{Number(req.approvedAmount || 0).toLocaleString("en-IN")}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            Due: {currencySymbol}{Number(req.remainingAmount || 0).toLocaleString("en-IN")}
+                          </span>
                         </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })
+                      ) : (
+                        <span className="text-slate-400">-</span>
+                      )}
+                    </TableCell>
+
+                    {/* Status */}
+                    <TableCell className="text-center">
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[11px] font-semibold px-2 py-0.5 rounded-full capitalize",
+                          req.status === "approved"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : req.status === "partially_approved"
+                            ? "bg-sky-50 text-sky-700 border-sky-200"
+                            : req.status === "rejected"
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : req.status === "cancelled"
+                            ? "bg-slate-100 text-slate-600 border-slate-300"
+                            : "bg-amber-50 text-amber-700 border-amber-200"
+                        )}
+                      >
+                        {req.status === "partially_approved"
+                          ? "Partially Paid"
+                          : req.status === "cancelled"
+                          ? "Cancelled"
+                          : req.status}
+                      </Badge>
+                    </TableCell>
+
+                    {/* Actions */}
+                    <TableCell className="pr-6 text-right">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setViewingVoucher(req)}
+                          title="View / Print Payment Voucher"
+                          className="h-8 px-2 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 gap-1"
+                        >
+                          <FileText className="h-3.5 w-3.5" /> Voucher
+                        </Button>
+
+                        {perms.canApprove && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-8 px-2.5 rounded-lg text-xs font-semibold text-rose-700 border-rose-200 hover:bg-rose-50"
+                              onClick={() => {
+                                setRejectingRequest(req);
+                                setRejectionReason("");
+                              }}
+                            >
+                              Reject
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="h-8 px-3 rounded-lg text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
+                              onClick={() => openApproveModal(req)}
+                            >
+                              Approve & Pay
+                            </Button>
+                          </>
+                        )}
+
+                        {perms.canCancel && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-2.5 rounded-lg text-xs font-semibold text-amber-700 border-amber-200 hover:bg-amber-50"
+                            onClick={() => setCancellingRequest(req)}
+                          >
+                            Cancel
+                          </Button>
+                        )}
+
+                        {perms.canDelete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-8 w-8 p-0 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            title="Delete Request Record"
+                            onClick={() => setDeletingRequest(req)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })
               )}
             </TableBody>
           </Table>
@@ -1152,6 +1356,7 @@ export default function PaymentRequestsPage() {
               const typeInfo = RECIPIENT_TYPES.find((t) => t.id === req.recipientType) || RECIPIENT_TYPES[0];
               const voucherNo = generateVoucherNumber(req.id, req.createdAt?.toDate?.()?.toISOString());
               const isUrgent = req.priority === "urgent";
+              const perms = canUserManagePaymentRequest(isAdmin, req, user?.uid);
 
               return (
                 <div key={req.id} className="p-3.5 sm:p-4 space-y-3 bg-white hover:bg-slate-50/50 transition-colors text-left">
@@ -1162,6 +1367,7 @@ export default function PaymentRequestsPage() {
                         <span className="text-xs font-mono font-bold text-slate-900 tracking-tight">
                           {voucherNo}
                         </span>
+                        {req.requestCategory && <RequestCategoryBadge category={req.requestCategory} />}
                         {isUrgent && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.2 rounded">
                             🚨 Urgent
@@ -1183,10 +1389,16 @@ export default function PaymentRequestsPage() {
                           ? "bg-sky-50 text-sky-700 border-sky-200"
                           : req.status === "rejected"
                           ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : req.status === "cancelled"
+                          ? "bg-slate-100 text-slate-600 border-slate-300"
                           : "bg-amber-50 text-amber-700 border-amber-200"
                       )}
                     >
-                      {req.status === "partially_approved" ? "Partially Paid" : req.status}
+                      {req.status === "partially_approved"
+                        ? "Partially Paid"
+                        : req.status === "cancelled"
+                        ? "Cancelled"
+                        : req.status}
                     </Badge>
                   </div>
 
@@ -1282,18 +1494,18 @@ export default function PaymentRequestsPage() {
                   </div>
 
                   {/* Action Buttons for Mobile */}
-                  <div className="pt-1 flex items-center gap-2">
+                  <div className="pt-1 flex items-center gap-2 flex-wrap">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       onClick={() => setViewingVoucher(req)}
-                      className="flex-1 h-9 rounded-xl text-xs font-semibold border-slate-200 text-slate-700 hover:bg-slate-50 gap-1.5"
+                      className="flex-1 min-w-[100px] h-9 rounded-xl text-xs font-semibold border-slate-200 text-slate-700 hover:bg-slate-50 gap-1.5"
                     >
                       <FileText className="h-3.5 w-3.5 text-slate-500" /> Voucher Slip
                     </Button>
 
-                    {req.status === "pending" && isAdmin && (
+                    {perms.canApprove && (
                       <>
                         <Button
                           size="sm"
@@ -1309,11 +1521,34 @@ export default function PaymentRequestsPage() {
                         <Button
                           size="sm"
                           onClick={() => openApproveModal(req)}
-                          className="flex-1 h-9 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
+                          className="flex-1 min-w-[110px] h-9 rounded-xl text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-xs"
                         >
                           Approve & Pay
                         </Button>
                       </>
+                    )}
+
+                    {perms.canCancel && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setCancellingRequest(req)}
+                        className="h-9 px-3 rounded-xl text-xs font-semibold text-amber-700 border-amber-200 hover:bg-amber-50"
+                      >
+                        Cancel Request
+                      </Button>
+                    )}
+
+                    {perms.canDelete && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setDeletingRequest(req)}
+                        className="h-9 w-9 p-0 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                        title="Delete Request"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -1322,6 +1557,62 @@ export default function PaymentRequestsPage() {
           )}
         </div>
       </SectionCard>
+
+      {/* ALERT DIALOG: CONFIRM CANCEL REQUEST (STAFF) */}
+      <AlertDialog open={Boolean(cancellingRequest)} onOpenChange={(open) => !open && setCancellingRequest(null)}>
+        <AlertDialogContent className="rounded-2xl max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Cancel Payment Request?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to withdraw Voucher{" "}
+              <strong className="font-mono text-slate-800">
+                {cancellingRequest && generateVoucherNumber(cancellingRequest.id)}
+              </strong>{" "}
+              for {currencySymbol}{Number(cancellingRequest?.amount || 0).toLocaleString("en-IN")}?
+              This action will mark the request as cancelled and notify management.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-0">
+            <AlertDialogCancel className="rounded-xl text-xs font-semibold">Keep Request</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleCancelRequest}
+              className="rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              Yes, Cancel Request
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* ALERT DIALOG: CONFIRM DELETE REQUEST (ADMIN) */}
+      <AlertDialog open={Boolean(deletingRequest)} onOpenChange={(open) => !open && setDeletingRequest(null)}>
+        <AlertDialogContent className="rounded-2xl max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Delete Payment Request Record?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-600 leading-relaxed">
+              Are you sure you want to permanently delete Voucher{" "}
+              <strong className="font-mono text-slate-800">
+                {deletingRequest && generateVoucherNumber(deletingRequest.id)}
+              </strong>{" "}
+              ({deletingRequest?.recipientName} • {currencySymbol}{Number(deletingRequest?.amount || 0).toLocaleString("en-IN")})?
+              This action removes the record from the audit trail and cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-0">
+            <AlertDialogCancel className="rounded-xl text-xs font-semibold">Keep Record</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteRequest}
+              className="rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Permanently Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* MODAL 1: APPROVE & DISBURSE PAYOUT */}
       {approvingRequest && (
@@ -1630,9 +1921,20 @@ export default function PaymentRequestsPage() {
                     "font-bold capitalize",
                     viewingVoucher.status === "approved" ? "text-emerald-700" :
                     viewingVoucher.status === "partially_approved" ? "text-sky-700" :
-                    viewingVoucher.status === "rejected" ? "text-rose-700" : "text-amber-700"
+                    viewingVoucher.status === "rejected" ? "text-rose-700" :
+                    viewingVoucher.status === "cancelled" ? "text-slate-600" : "text-amber-700"
                   )}>
-                    {viewingVoucher.status?.replace("_", " ")}
+                    {viewingVoucher.status === "partially_approved"
+                      ? "Partially Paid"
+                      : viewingVoucher.status === "cancelled"
+                      ? "Cancelled"
+                      : viewingVoucher.status}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 text-[10px] block">Category</span>
+                  <span className="font-semibold text-slate-900">
+                    {getRequestCategoryLabel(viewingVoucher.requestCategory)}
                   </span>
                 </div>
                 <div>

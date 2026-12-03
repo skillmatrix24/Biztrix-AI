@@ -5,7 +5,7 @@
 
 export type PaymentRequestPriority = "low" | "normal" | "urgent";
 
-export type PaymentRequestStatus = "pending" | "approved" | "partially_approved" | "rejected";
+export type PaymentRequestStatus = "pending" | "approved" | "partially_approved" | "rejected" | "cancelled";
 
 export type PaymentMode = "Cash" | "UPI / QR" | "Bank Transfer (IMPS/NEFT)" | "Cheque";
 
@@ -33,8 +33,52 @@ export const EXPENSE_DEPARTMENTS = [
   "Staff Welfare & Petty Cash",
 ];
 
+export type StaffRequestCategory =
+  | "salary_advance"
+  | "reimbursement"
+  | "operational"
+  | "other";
+
+export const STAFF_REQUEST_CATEGORIES: {
+  id: StaffRequestCategory;
+  label: string;
+  hindiLabel: string;
+  description: string;
+}[] = [
+  {
+    id: "salary_advance",
+    label: "Salary Advance",
+    hindiLabel: "वेतन अग्रिम (Advance)",
+    description: "Advance payout against monthly wage, auto-deducted at payroll",
+  },
+  {
+    id: "reimbursement",
+    label: "Expense Reimbursement",
+    hindiLabel: "खर्च प्रतिपूर्ति (Bill Claim)",
+    description: "Claim company fuel, travel, tea/snacks, or client expenses",
+  },
+  {
+    id: "operational",
+    label: "Operational Fund",
+    hindiLabel: "दैनिक कार्य फंड (Daily Cash)",
+    description: "Emergency petty cash or urgent store operational expense",
+  },
+  {
+    id: "other",
+    label: "General Payment",
+    hindiLabel: "अन्य भुगतान",
+    description: "Other approved payment request to admin",
+  },
+];
+
+export function getRequestCategoryLabel(category?: StaffRequestCategory | string): string {
+  if (!category) return "General Payment";
+  const found = STAFF_REQUEST_CATEGORIES.find((c) => c.id === category);
+  return found ? found.label : "General Payment";
+}
+
 export interface PaymentRequestAuditEntry {
-  action: "created" | "approved" | "partially_approved" | "rejected" | "updated";
+  action: "created" | "approved" | "partially_approved" | "rejected" | "updated" | "cancelled" | "deleted";
   byName: string;
   byUid: string;
   timestamp: string;
@@ -53,6 +97,7 @@ export interface PaymentRequestItem {
   recipientName: string;
   recipientUpiId?: string;
   recipientBankDetails?: string;
+  requestCategory?: StaffRequestCategory;
   amount: number;
   approvedAmount?: number;
   remainingAmount?: number;
@@ -253,6 +298,7 @@ export function buildPaymentRequestsCsv(requests: any[], currencySymbol = "₹")
     "Voucher No",
     "Request Date",
     "Requester",
+    "Category",
     "Payee Type",
     "Payee Name",
     "Department",
@@ -280,12 +326,15 @@ export function buildPaymentRequestsCsv(requests: any[], currencySymbol = "₹")
         ? "Partially Paid"
         : req.status === "rejected"
         ? "Rejected"
+        : req.status === "cancelled"
+        ? "Cancelled"
         : "Pending Approval";
 
     return [
       escapeCsvValue(voucherNo),
       escapeCsvValue(dateStr),
       escapeCsvValue(req.requesterName || "Team"),
+      escapeCsvValue(getRequestCategoryLabel(req.requestCategory)),
       escapeCsvValue(req.recipientType?.replace("_", " ") || "Direct"),
       escapeCsvValue(req.recipientName || "Unknown"),
       escapeCsvValue(req.department || "General"),
@@ -303,4 +352,63 @@ export function buildPaymentRequestsCsv(requests: any[], currencySymbol = "₹")
   });
 
   return [headers.join(","), ...rows].join("\n");
+}
+
+/**
+ * Checks if a payment request belongs to the current user (either as requester or recipient)
+ */
+export function isStaffSelfRequest(req: any, currentUserId?: string | null): boolean {
+  if (!currentUserId || !req) return false;
+  return req.requesterId === currentUserId || req.recipientId === currentUserId;
+}
+
+/**
+ * Strict row-level data isolation:
+ * - Admin or authorized executive sees all requests across the organization.
+ * - Regular staff or members see ONLY their own requests (where they requested or are recipient).
+ */
+export function filterRequestsForUser(
+  requests: any[],
+  isAdmin: boolean,
+  currentUserId?: string | null
+): any[] {
+  const safeList = Array.isArray(requests) ? requests : [];
+  if (isAdmin) return safeList;
+  if (!currentUserId) return [];
+  return safeList.filter((r) => isStaffSelfRequest(r, currentUserId));
+}
+
+/**
+ * Access permissions check for managing a payment request:
+ * - Admin can approve/reject any pending request, and delete any request.
+ * - Staff can cancel/withdraw their own pending request.
+ */
+export function canUserManagePaymentRequest(
+  isAdmin: boolean,
+  req: any,
+  currentUserId?: string | null
+): {
+  canApprove: boolean;
+  canReject: boolean;
+  canDelete: boolean;
+  canCancel: boolean;
+} {
+  if (!req) {
+    return {
+      canApprove: false,
+      canReject: false,
+      canDelete: false,
+      canCancel: false,
+    };
+  }
+
+  const isPending = req.status === "pending";
+  const isSelf = isStaffSelfRequest(req, currentUserId);
+
+  return {
+    canApprove: isAdmin && isPending,
+    canReject: isAdmin && isPending,
+    canDelete: isAdmin,
+    canCancel: isSelf && isPending,
+  };
 }

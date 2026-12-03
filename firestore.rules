@@ -648,12 +648,16 @@ service cloud.firestore {
       }
 
       match /paymentRequests/{requestId} {
-        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow read: if isBusinessAdmin(businessId) || isPlatformOwner() ||
+          (isBusinessMember(businessId) && (resource.data.requesterId == request.auth.uid || resource.data.recipientId == request.auth.uid));
         allow create: if (
           (isBusinessMember(businessId) && request.resource.data.requesterId == request.auth.uid) ||
           isPlatformOwner()
         );
-        allow update, delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow update: if isBusinessAdmin(businessId) || isPlatformOwner() ||
+          (resource.data.requesterId == request.auth.uid && resource.data.status == 'pending' && request.resource.data.status in ['cancelled', 'pending']);
+        allow delete: if isBusinessAdmin(businessId) || isPlatformOwner() ||
+          (resource.data.requesterId == request.auth.uid && resource.data.status == 'pending');
       }
 
       match /publicStaff/{staffId} {
