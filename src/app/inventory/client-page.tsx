@@ -139,6 +139,8 @@ import {
   resolveAccessLevel,
   resolveDeepRules,
 } from "@/lib/staff-payroll";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 import { BarcodeLabelsModal } from "@/components/inventory/BarcodeLabelsModal";
 
 const DEFAULT_UNITS = ["pcs", "kg", "box", "packet", "unit", "litre", "meter"];
@@ -167,31 +169,18 @@ export default function InventoryPage() {
   const currencySymbol = getCurrencySymbol(business?.currency);
   const dynamicCategories = business?.cashbookCategories || ["Sales", "Expense", "Rent", "Salary", "Purchase", "Utility", "Other"];
 
-  // Granular RBAC and Deep Rules
-  const userRole = (userProfile?.role || "staff").trim().toLowerCase();
-  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
-  const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
-  const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
-  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
+  // Granular RBAC and Deep Rules via unified useRoleAccess
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    canDelete: canDeleteModule,
+    deepRules,
+  } = useRoleAccess();
 
-  const inventoryAccessLevel = useMemo(() => {
-    if (isPrivileged) return "full";
-    return resolveAccessLevel(business?.rbacMatrix, "Inventory & Stock Adjustments", userRole);
-  }, [isPrivileged, business?.rbacMatrix, userRole]);
-
-  const canEditInventory = inventoryAccessLevel === "write" || inventoryAccessLevel === "full";
-  const canDeleteInventory = inventoryAccessLevel === "full";
-
-  const deepRules = useMemo(() => {
-    if (isPrivileged) {
-      return {
-        hideCostPrice: false,
-        canAdjustStock: true,
-        canRecordWastage: true,
-      };
-    }
-    return resolveDeepRules(business?.rbacDeepRules, userRole);
-  }, [isPrivileged, business?.rbacDeepRules, userRole]);
+  const inventoryAccessLevel = getAccessLevel("Inventory & Stock Adjustments");
+  const canEditInventory = canWriteModule("Inventory & Stock Adjustments");
+  const canDeleteInventory = canDeleteModule("Inventory & Stock Adjustments");
 
 
   // Safe bounded query (limit 200) to prevent unbounded memory reads
@@ -699,6 +688,25 @@ export default function InventoryPage() {
 
   const handleExecuteStockAdjust = () => {
     if (!businessId || !adjustTargetProduct || !user?.uid) return;
+
+    if (!deepRules.canAdjustStock) {
+      toast({
+        variant: "destructive",
+        title: "Adjustment Restricted",
+        description: `Your role (${activeRole}) does not have permission to adjust stock counts.`,
+      });
+      return;
+    }
+
+    if (!deepRules.canRecordWastage && (adjustType === 'subtract' || adjustReason.toLowerCase().includes('waste') || adjustReason.toLowerCase().includes('damage'))) {
+      toast({
+        variant: "destructive",
+        title: "Wastage Recording Restricted",
+        description: `Your role (${activeRole}) does not have permission to record wastage or reduce stock.`,
+      });
+      return;
+    }
+
     const qty = parseInt(adjustQty, 10);
     if (isNaN(qty) || qty <= 0) {
       toast({ variant: "destructive", title: "Invalid Quantity", description: "Please enter a positive whole number." });
@@ -754,6 +762,15 @@ export default function InventoryPage() {
 
   const dynamicUnits = business?.baseUnits || DEFAULT_UNITS;
   const dynamicGstSlabs = business?.gstSlabs || DEFAULT_GST_SLABS;
+
+  if (inventoryAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Inventory & Stock Adjustments"
+        roleName={activeRole}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 md:space-y-8 pb-10 text-left">
@@ -1266,8 +1283,27 @@ export default function InventoryPage() {
                 <Button
                   type="button"
                   variant={adjustType === 'subtract' ? 'default' : 'outline'}
-                  className={cn("h-9 text-xs font-medium rounded-xl", adjustType === 'subtract' ? "bg-rose-600 hover:bg-rose-700 text-white" : "border-slate-200")}
-                  onClick={() => setAdjustType('subtract')}
+                  disabled={!deepRules.canRecordWastage}
+                  title={!deepRules.canRecordWastage ? `Wastage / Reduction restricted for ${activeRole}` : "Remove or record damaged wastage"}
+                  className={cn(
+                    "h-9 text-xs font-medium rounded-xl",
+                    !deepRules.canRecordWastage
+                      ? "text-slate-400 border-slate-200 cursor-not-allowed bg-slate-50"
+                      : adjustType === 'subtract'
+                        ? "bg-rose-600 hover:bg-rose-700 text-white"
+                        : "border-slate-200"
+                  )}
+                  onClick={() => {
+                    if (!deepRules.canRecordWastage) {
+                      toast({
+                        variant: "destructive",
+                        title: "Wastage Recording Restricted",
+                        description: `Your role (${activeRole}) does not have permission to record wastage or reduce stock.`,
+                      });
+                      return;
+                    }
+                    setAdjustType('subtract');
+                  }}
                 >
                   <MinusCircle className="h-3.5 w-3.5 mr-1" /> Remove (-)
                 </Button>

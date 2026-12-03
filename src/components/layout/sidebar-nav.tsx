@@ -80,6 +80,7 @@ import { useUser, useDoc, useFirestore, useMemoFirebase } from "@/firebase";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { resolveCoreMenuState } from "@/lib/marketplace-catalog";
 import { resolveEffectivePermission, isStaffAdminRole } from "@/lib/staff-payroll";
+import { useRoleAccess } from "@/hooks/use-role-access";
 import { doc } from "firebase/firestore";
 import { differenceInDays, parseISO } from "date-fns";
 
@@ -200,13 +201,10 @@ export function SidebarNav() {
   const isPlatformOwner = user?.email?.toLowerCase() === 'skillmatrix24@gmail.com'; 
   const activeAddonIds = useMemo(() => business?.activeAddonIds || [], [business]);
   
-  const userRole = (userProfile?.role || '').toLowerCase();
-  const isAdmin = useMemo(() => {
-    return Boolean(
-      (user?.uid && business?.ownerId === user.uid) ||
-      isStaffAdminRole(userProfile?.role, user?.email)
-    );
-  }, [userProfile?.role, user?.uid, user?.email, business?.ownerId]);
+  const roleAccess = useRoleAccess();
+  const userRole = roleAccess.activeRole || (userProfile?.role || '').toLowerCase();
+  const isAdmin = roleAccess.isAdmin;
+  const isSimulating = roleAccess.isSimulating;
   const isAgent = userRole === 'agent';
 
   // DYNAMIC LOYALTY ITEMS WITH BUSINESS ID
@@ -294,7 +292,7 @@ export function SidebarNav() {
     });
 
     const roleFilteredItems = activatedItems.filter((item) => {
-      if (isAdmin) return true;
+      if (isAdmin && !isSimulating) return true;
       if (isAgent) {
         return ['Dashboard', 'Property Catalog', 'Real Estate Customers', 'Agent Performance'].includes(item.label);
       }

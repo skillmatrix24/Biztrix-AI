@@ -16,6 +16,7 @@ import { calculateGST } from "@/lib/mock-db";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import type { BillingLineItem } from "@/lib/billing-engine";
+import type { RbacDeepRules } from "@/lib/staff-payroll";
 
 interface BillingCartTableProps {
   items: BillingLineItem[];
@@ -25,6 +26,7 @@ interface BillingCartTableProps {
   isQuotation?: boolean;
   currencySymbol?: string;
   onOpenSplitBill?: () => void;
+  deepRules?: RbacDeepRules;
 }
 
 export function BillingCartTable({
@@ -35,6 +37,7 @@ export function BillingCartTable({
   isQuotation,
   currencySymbol = "₹",
   onOpenSplitBill,
+  deepRules,
 }: BillingCartTableProps) {
   const [expandedNoteId, setExpandedNoteId] = useState<string | null>(null);
 
@@ -194,28 +197,42 @@ export function BillingCartTable({
                     </div>
                   </div>
 
-                  <div className="col-span-3 space-y-1">
-                    <span className="block text-[11px] font-medium text-slate-500">Disc %</span>
-                    <Input
-                      type="number"
-                      min={0}
-                      max={100}
-                      aria-label={`Discount percent for ${item.name}`}
-                      value={item.itemDiscount}
-                      onChange={(e) => {
-                        const val = Math.min(
-                          100,
-                          Math.max(0, parseFloat(e.target.value) || 0)
-                        );
-                        setItems(
-                          items.map((i) =>
-                            i.id === item.id ? { ...i, itemDiscount: val } : i
-                          )
-                        );
-                      }}
-                      className="h-9 w-full text-center font-mono tabular-nums text-xs font-semibold bg-slate-50 border-slate-200 rounded-lg px-1.5"
-                    />
-                  </div>
+                  {deepRules?.canApplyDiscount !== false ? (
+                    <div className="col-span-3 space-y-1">
+                      <span className="block text-[11px] font-medium text-slate-500">Disc %</span>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={deepRules?.maxDiscountPercent ?? 100}
+                        aria-label={`Discount percent for ${item.name}`}
+                        value={item.itemDiscount}
+                        onChange={(e) => {
+                          const cap = deepRules?.maxDiscountPercent ?? 100;
+                          let val = Math.max(0, parseFloat(e.target.value) || 0);
+                          if (val > cap) {
+                            val = cap;
+                            toast({
+                              title: `Discount Capped at ${cap}%`,
+                              description: `Max discount allowed for your role is ${cap}%.`,
+                            });
+                          }
+                          setItems(
+                            items.map((i) =>
+                              i.id === item.id ? { ...i, itemDiscount: val } : i
+                            )
+                          );
+                        }}
+                        className="h-9 w-full text-center font-mono tabular-nums text-xs font-semibold bg-slate-50 border-slate-200 rounded-lg px-1.5"
+                      />
+                    </div>
+                  ) : (
+                    <div className="col-span-3 space-y-1">
+                      <span className="block text-[11px] font-medium text-slate-400">Disc %</span>
+                      <div className="h-9 flex items-center justify-center text-xs text-slate-400 font-mono bg-slate-100 rounded-lg" title="Discounts restricted by role policy">
+                        0%
+                      </div>
+                    </div>
+                  )}
 
                   <div className="col-span-4 space-y-1">
                     <span className="block text-[11px] font-medium text-slate-500 text-right">
@@ -223,17 +240,28 @@ export function BillingCartTable({
                     </span>
                     <Input
                       type="number"
-                      min={0}
+                      min={deepRules?.canGiveFreebie === false ? 0.01 : 0}
+                      disabled={deepRules?.canEditPrice === false}
+                      title={deepRules?.canEditPrice === false ? "Price override restricted by role policy" : undefined}
                       aria-label={`Unit rate for ${item.name}`}
                       value={item.price}
                       onChange={(e) => {
-                        const val = Math.max(0, parseFloat(e.target.value) || 0);
+                        let val = Math.max(0, parseFloat(e.target.value) || 0);
+                        if (deepRules?.canGiveFreebie === false && val === 0 && (item.originalPrice || 0) > 0) {
+                          val = item.originalPrice || 0;
+                          toast({
+                            variant: "destructive",
+                            title: "Free Items Restricted",
+                            description: "Issuing free/gifted items is restricted for your role.",
+                          });
+                        }
                         setItems(
                           items.map((i) => (i.id === item.id ? { ...i, price: val } : i))
                         );
                       }}
                       className={cn(
                         "h-9 w-full text-right font-mono tabular-nums text-xs font-bold rounded-lg px-2",
+                        deepRules?.canEditPrice === false && "opacity-60 bg-slate-100 cursor-not-allowed",
                         isRateEdited
                           ? "border-amber-300 bg-amber-50/70 text-amber-900"
                           : "border-slate-200 bg-slate-50 text-slate-900"
@@ -396,41 +424,63 @@ export function BillingCartTable({
                     </TableCell>
 
                     <TableCell className="py-3 text-center align-top">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        aria-label={`Discount percent for ${item.name}`}
-                        value={item.itemDiscount}
-                        onChange={(e) => {
-                          const val = Math.min(
-                            100,
-                            Math.max(0, parseFloat(e.target.value) || 0)
-                          );
-                          setItems(
-                            items.map((i) =>
-                              i.id === item.id ? { ...i, itemDiscount: val } : i
-                            )
-                          );
-                        }}
-                        className="h-8 w-16 mx-auto text-center font-mono tabular-nums text-xs font-semibold bg-slate-50 border-slate-200 rounded-md"
-                      />
+                      {deepRules?.canApplyDiscount !== false ? (
+                        <Input
+                          type="number"
+                          min={0}
+                          max={deepRules?.maxDiscountPercent ?? 100}
+                          aria-label={`Discount percent for ${item.name}`}
+                          value={item.itemDiscount}
+                          onChange={(e) => {
+                            const cap = deepRules?.maxDiscountPercent ?? 100;
+                            let val = Math.max(0, parseFloat(e.target.value) || 0);
+                            if (val > cap) {
+                              val = cap;
+                              toast({
+                                title: `Discount Capped at ${cap}%`,
+                                description: `Max discount allowed for your role is ${cap}%.`,
+                              });
+                            }
+                            setItems(
+                              items.map((i) =>
+                                i.id === item.id ? { ...i, itemDiscount: val } : i
+                              )
+                            );
+                          }}
+                          className="h-8 w-16 mx-auto text-center font-mono tabular-nums text-xs font-semibold bg-slate-50 border-slate-200 rounded-md"
+                        />
+                      ) : (
+                        <span className="text-xs text-slate-400 font-mono" title="Discounts restricted by role policy">
+                          0%
+                        </span>
+                      )}
                     </TableCell>
 
                     <TableCell className="py-3 text-right align-top">
                       <Input
                         type="number"
-                        min={0}
+                        min={deepRules?.canGiveFreebie === false ? 0.01 : 0}
+                        disabled={deepRules?.canEditPrice === false}
+                        title={deepRules?.canEditPrice === false ? "Price override restricted by role policy" : undefined}
                         aria-label={`Unit rate for ${item.name}`}
                         value={item.price}
                         onChange={(e) => {
-                          const val = Math.max(0, parseFloat(e.target.value) || 0);
+                          let val = Math.max(0, parseFloat(e.target.value) || 0);
+                          if (deepRules?.canGiveFreebie === false && val === 0 && (item.originalPrice || 0) > 0) {
+                            val = item.originalPrice || 0;
+                            toast({
+                              variant: "destructive",
+                              title: "Free Items Restricted",
+                              description: "Issuing free/gifted items is restricted for your role.",
+                            });
+                          }
                           setItems(
                             items.map((i) => (i.id === item.id ? { ...i, price: val } : i))
                           );
                         }}
                         className={cn(
                           "h-8 w-24 ml-auto text-right font-mono tabular-nums text-xs font-bold rounded-md",
+                          deepRules?.canEditPrice === false && "opacity-60 bg-slate-100 cursor-not-allowed",
                           isRateEdited
                             ? "border-amber-300 bg-amber-50/70 text-amber-900"
                             : "border-slate-200 bg-slate-50 text-slate-900"

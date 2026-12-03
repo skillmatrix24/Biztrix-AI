@@ -38,8 +38,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
-  ChevronsRight
+  ChevronsRight,
+  BarChart3
 } from "lucide-react";
+import { MonthlyReportView } from "./components/MonthlyReportView";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { CustomDateRangePicker } from "@/components/ui/custom-date-range";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -113,6 +115,8 @@ import {
   resolveAccessLevel,
   resolveDeepRules,
 } from "@/lib/staff-payroll";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 
 const entrySchema = z.object({
   type: z.enum(['credit', 'debit', 'nc', 'due']),
@@ -170,23 +174,18 @@ export default function DailyEntriesPage() {
   const dynamicCategories: string[] = business?.cashbookCategories || FALLBACK_CATEGORIES;
   const dynamicParticulars: string[] = business?.commonParticulars || FALLBACK_PARTICULARS;
 
-  // Granular RBAC and Deep Rules
-  const userRole = (userProfile?.role || "staff").trim().toLowerCase();
-  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
-  const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
-  const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
-  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
+  // Granular RBAC and Deep Rules via unified useRoleAccess
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    canDelete: canDeleteModule,
+    deepRules,
+  } = useRoleAccess();
 
-  const deepRules = useMemo(() => {
-    if (isPrivileged) {
-      return {
-        hideDailyRevenue: false,
-        hideProfitMargin: false,
-        restrictCashbookDelete: false,
-      };
-    }
-    return resolveDeepRules(business?.rbacDeepRules, userRole);
-  }, [isPrivileged, business?.rbacDeepRules, userRole]);
+  const cashbookAccessLevel = getAccessLevel("Daily Cash & Bank Register");
+  const canEditCashbook = canWriteModule("Daily Cash & Bank Register");
+  const canDeleteCashbook = canDeleteModule("Daily Cash & Bank Register") && !deepRules.restrictCashbookDelete;
 
   const isPinned = useMemo(() => {
     const layout = (userProfile?.dashboardLayout as any[]) || [];
@@ -498,6 +497,15 @@ export default function DailyEntriesPage() {
 
   const handleSaveBatch = async () => {
     if (!businessId) return;
+
+    if (!canEditCashbook) {
+      toast({
+        variant: "destructive",
+        title: "Write Permission Restricted",
+        description: `Your role (${activeRole}) only has read-only access. Recording entries is not permitted.`,
+      });
+      return;
+    }
     
     const validEntries: z.infer<typeof entrySchema>[] = [];
     for (const entry of draftEntries) {
@@ -621,11 +629,11 @@ export default function DailyEntriesPage() {
 
   const handleDelete = () => {
     if (!deleteTarget || !businessId) return;
-    if (deepRules.restrictCashbookDelete) {
+    if (!canDeleteCashbook || deepRules.restrictCashbookDelete) {
       toast({
         variant: "destructive",
         title: "Delete Restricted",
-        description: "Deleting cashbook transactions is restricted for your role. Contact business admin.",
+        description: `Deleting cashbook transactions is restricted for ${activeRole}.`,
       });
       return;
     }
@@ -637,6 +645,15 @@ export default function DailyEntriesPage() {
 
   const handleUpdate = () => {
     if (!editTarget || !businessId) return;
+
+    if (!canEditCashbook) {
+      toast({
+        variant: "destructive",
+        title: "Write Permission Restricted",
+        description: `Your role (${activeRole}) only has view access. Updating entries is not permitted.`,
+      });
+      return;
+    }
 
     const result = entrySchema.safeParse(editTarget);
     if (!result.success) {
@@ -702,6 +719,15 @@ export default function DailyEntriesPage() {
   };
 
   if (isProfileLoading || isUserLoading) return <div className="flex items-center justify-center h-screen"><Loader2 className="animate-spin text-primary" /></div>;
+
+  if (cashbookAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Daily Cash & Bank Register"
+        roleName={activeRole}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 pb-16 text-left">

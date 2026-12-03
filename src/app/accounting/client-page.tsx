@@ -86,6 +86,8 @@ import { collection, doc, query, orderBy, serverTimestamp, Timestamp } from "fir
 import { startOfMonth, format, subMonths, isWithinInterval, parseISO, startOfDay, endOfDay, endOfMonth } from "date-fns";
 import Link from "next/link";
 import { PageHeader, KpiStatCard, SectionCard } from "@/components/ui/editorial";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 
 const EXPENSE_CATEGORIES = ["Rent", "Salary", "Electricity", "Utility", "Marketing", "Maintenance", "Travel", "Purchase", "Other"];
 const INCOME_CATEGORIES = ["Sales", "Services", "Interest", "Refund", "Other"];
@@ -94,6 +96,15 @@ const DEFAULT_PAYMENT_MODES = ["Cash", "UPI", "Bank", "Card"];
 export default function AccountingPage() {
   const firestore = useFirestore();
   const { user, isUserLoading } = useUser();
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    deepRules,
+  } = useRoleAccess();
+
+  const accountingAccessLevel = getAccessLevel("Accounting, Profit & Loss");
+  const canWriteAccounting = canWriteModule("Accounting, Profit & Loss");
   
   // Dynamic Profile and Business Resolution
   const userProfileRef = useMemoFirebase(() => 
@@ -215,6 +226,15 @@ export default function AccountingPage() {
 
   const handleAddEntry = () => {
     if (!businessId || !amount || !particulars) return;
+
+    if (!canWriteAccounting) {
+      toast({
+        variant: "destructive",
+        title: "Write Permission Restricted",
+        description: `Your role (${activeRole}) only has view access to Accounting.`,
+      });
+      return;
+    }
     
     const parsedGst = type === 'expense' ? Math.max(0, parseFloat(gstAmount) || 0) : 0;
     const cleanVendorGstin = type === 'expense' ? vendorGstin.trim().toUpperCase() : "";
@@ -240,6 +260,15 @@ export default function AccountingPage() {
   };
 
   if (isProfileLoading || isUserLoading) return <div className="flex items-center justify-center h-screen"><Loader2 className="animate-spin" /></div>;
+
+  if (accountingAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Accounting, Profit & Loss"
+        roleName={activeRole}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6 pb-12 text-left">
@@ -279,7 +308,25 @@ export default function AccountingPage() {
               </Link>
             </Button>
 
-            <Button onClick={() => setIsAddOpen(true)} className="bg-slate-900 hover:bg-slate-800 h-10 px-4 font-semibold text-xs rounded-xl text-white">
+            <Button
+              onClick={() => {
+                if (!canWriteAccounting) {
+                  toast({
+                    variant: "destructive",
+                    title: "Write Permission Restricted",
+                    description: `Your role (${activeRole}) only has view access to Accounting.`,
+                  });
+                  return;
+                }
+                setIsAddOpen(true);
+              }}
+              disabled={!canWriteAccounting}
+              title={!canWriteAccounting ? `View-Only Access (${activeRole})` : "New entry"}
+              className={cn(
+                "h-10 px-4 font-semibold text-xs rounded-xl",
+                !canWriteAccounting ? "bg-slate-300 text-slate-500 cursor-not-allowed" : "bg-slate-900 hover:bg-slate-800 text-white"
+              )}
+            >
               <Plus className="mr-1.5 h-4 w-4" /> New entry
             </Button>
           </div>
@@ -289,27 +336,27 @@ export default function AccountingPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiStatCard
           label="Gross Revenue"
-          value={`${currencySymbol}${stats.income.toLocaleString()}`}
+          value={deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.income.toLocaleString()}`}
           subtext="Total inflows in period"
           tone="positive"
           icon={TrendingUp}
         />
         <KpiStatCard
           label="Total Outflow"
-          value={`${currencySymbol}${stats.expense.toLocaleString()}`}
+          value={deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${stats.expense.toLocaleString()}`}
           subtext="Total expenses in period"
           tone="danger"
           icon={TrendingDown}
         />
         <KpiStatCard
           label="Profit Margin"
-          value={`${margin}%`}
+          value={deepRules.hideProfitMargin ? "••••••" : `${margin}%`}
           subtext="Net surplus ratio"
           icon={Percent}
         />
         <KpiStatCard
           label="Net Balance"
-          value={`${currencySymbol}${profit.toLocaleString()}`}
+          value={deepRules.hideProfitMargin || deepRules.hideDailyRevenue ? "••••••" : `${currencySymbol}${profit.toLocaleString()}`}
           subtext={profit >= 0 ? "Net surplus" : "Net deficit"}
           tone={profit >= 0 ? "dark" : "danger"}
           icon={Wallet}

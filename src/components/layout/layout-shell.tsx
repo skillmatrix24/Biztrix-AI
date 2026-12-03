@@ -24,6 +24,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { QuickActionFAB } from '@/components/layout/quick-action-fab';
 import { DevelopmentBanner } from '@/components/layout/development-banner';
+import { RoleSimulationBanner } from '@/components/layout/RoleSimulationBanner';
 import { isAuthPathname, isStandaloneFullPageRoute } from '@/lib/responsive-shell';
 
 function LayoutContent({ children }: { children: React.ReactNode }) {
@@ -168,6 +169,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
       <div className="flex min-h-screen w-full overflow-x-hidden bg-slate-50/70">
         <SidebarNav />
         <SidebarInset className="flex-1 flex flex-col min-w-0 w-full overflow-x-hidden relative bg-slate-50/70 text-slate-900">
+          <RoleSimulationBanner />
           <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center border-b border-slate-200 bg-white/95 backdrop-blur px-3.5 sm:px-5 md:px-6 lg:px-8 gap-2">
             <div className="flex items-center gap-2 sm:gap-3 flex-1 text-left min-w-0">
               <SidebarTrigger

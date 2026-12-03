@@ -145,6 +145,8 @@ import {
   resolveAccessLevel,
   resolveDeepRules,
 } from "@/lib/staff-payroll";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 import { PageHeader, KpiStatCard, SectionCard } from "@/components/ui/editorial";
 
 const INDIAN_STATES = [
@@ -406,35 +408,18 @@ export default function CustomersPage() {
     }
   };
 
-  // OS Role Manager Permission Check ("Customer & Vendor Directories" module)
-  const userRole = (userProfile?.role || "staff").trim().toLowerCase();
-  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com" || user?.email?.toLowerCase() === "gw7infra@gmail.com";
-  const isBusinessOwner = Boolean(business?.ownerId && business.ownerId === user?.uid);
-  const isStaffAdmin = isStaffAdminRole(userProfile?.role, user?.email);
-  const isPrivileged = isPlatformOwner || isBusinessOwner || isStaffAdmin;
+  // OS Role Manager Permission Check ("Customer & Vendor Directories" module via useRoleAccess)
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    canDelete: canDeleteModule,
+    deepRules,
+  } = useRoleAccess();
 
-  const customerAccessLevel = useMemo(() => {
-    if (isPrivileged) return "full";
-    return resolveAccessLevel(
-      business?.rbacMatrix,
-      "Customer & Vendor Directories",
-      userRole
-    );
-  }, [isPrivileged, business?.rbacMatrix, userRole]);
-
-  const canEditCustomers = customerAccessLevel === "write" || customerAccessLevel === "full";
-  const canDeleteCustomers = customerAccessLevel === "full";
-
-  const deepRules = useMemo(() => {
-    if (isPrivileged) {
-      return {
-        maskCustomerPhone: false,
-        restrictCustomerExport: false,
-        canWaiveUdhaar: true,
-      };
-    }
-    return resolveDeepRules(business?.rbacDeepRules, userRole);
-  }, [isPrivileged, business?.rbacDeepRules, userRole]);
+  const customerAccessLevel = getAccessLevel("Customer & Vendor Directories");
+  const canEditCustomers = canWriteModule("Customer & Vendor Directories");
+  const canDeleteCustomers = canDeleteModule("Customer & Vendor Directories");
 
   const formatDisplayPhone = (phone?: string) => {
     if (!phone) return "-";
@@ -972,6 +957,15 @@ export default function CustomersPage() {
       <div className="flex items-center justify-center h-screen">
         <Loader2 className="animate-spin text-primary h-8 w-8" />
       </div>
+    );
+  }
+
+  if (customerAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Customer & Vendor Directories"
+        roleName={activeRole}
+      />
     );
   }
 

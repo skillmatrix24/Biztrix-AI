@@ -68,12 +68,23 @@ import {
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota, isCreatedInCurrentMonth } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 
 type FilterTab = "all" | "due" | "pending" | "generated";
 
 export default function InvoicesAndEWayPage() {
   const firestore = useFirestore();
   const { user } = useUser();
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    deepRules,
+  } = useRoleAccess();
+
+  const invoiceAccessLevel = getAccessLevel("Invoices, Receipts & E-Way Bills");
+  const canWriteInvoice = canWriteModule("Invoices, Receipts & E-Way Bills");
 
   const userProfileRef = useMemoFirebase(
     () => (user?.uid ? doc(firestore, "users", user.uid) : null),
@@ -417,6 +428,16 @@ export default function InvoicesAndEWayPage() {
     payload: ReturnType<typeof computeCreditNoteBreakdown>
   ) => {
     if (!businessId || !returningInvoice) return;
+
+    if (!canWriteInvoice || !deepRules.canVoidBill) {
+      toast({
+        variant: "destructive",
+        title: "Credit Return / Void Restricted",
+        description: `Your role (${activeRole}) does not have permission to void bills or issue credit return notes.`,
+      });
+      return;
+    }
+
     const invDocId = returningInvoice.id || returningInvoice.invoiceId;
     setIsSavingCreditNote(true);
     try {
@@ -599,6 +620,15 @@ export default function InvoicesAndEWayPage() {
     );
   }
 
+  if (invoiceAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Invoices, Receipts & E-Way Bills"
+        roleName={activeRole}
+      />
+    );
+  }
+
   const allVisibleSelected =
     filteredInvoices.length > 0 &&
     filteredInvoices.every((inv) => selectedIds.includes(inv.invoiceId || inv.id));
@@ -712,8 +742,14 @@ export default function InvoicesAndEWayPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-1">
             <p className="text-xs font-semibold text-slate-500">Total Billed Value</p>
             <p className="font-mono tabular-nums text-2xl font-extrabold text-slate-900">
-              {currencySymbol}
-              {stats.totalValue.toLocaleString("en-IN")}
+              {deepRules.hideDailyRevenue ? (
+                "••••••"
+              ) : (
+                <>
+                  {currencySymbol}
+                  {stats.totalValue.toLocaleString("en-IN")}
+                </>
+              )}
             </p>
           </div>
 
@@ -951,9 +987,15 @@ export default function InvoicesAndEWayPage() {
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                title="Collect Pending Udhaar / Due Payment"
+                                disabled={!canWriteInvoice}
+                                title={!canWriteInvoice ? `View-Only Access (${activeRole})` : "Collect Pending Udhaar / Due Payment"}
                                 onClick={() => setCollectingInvoice(inv)}
-                                className="h-8 px-2.5 rounded-md border-emerald-200 bg-emerald-50/70 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                                className={cn(
+                                  "h-8 px-2.5 rounded-md border-emerald-200 text-xs font-semibold whitespace-nowrap",
+                                  !canWriteInvoice
+                                    ? "bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200"
+                                    : "bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100"
+                                )}
                               >
                                 <Banknote className="mr-1 h-3.5 w-3.5" />
                                 Collect
@@ -964,7 +1006,7 @@ export default function InvoicesAndEWayPage() {
                               <Button
                                 type="button"
                                 size="sm"
-                                disabled={liveBusyInvoiceId === rowId}
+                                disabled={liveBusyInvoiceId === rowId || !canWriteInvoice}
                                 title="Generate Live E-Way Bill via GSP API"
                                 onClick={() => handleGenerateLiveEwbForInvoice(inv)}
                                 className="h-8 px-2.5 rounded-md bg-emerald-700 hover:bg-emerald-800 text-xs font-semibold text-white whitespace-nowrap"
@@ -1007,10 +1049,21 @@ export default function InvoicesAndEWayPage() {
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={inv.creditNoteStatus === "FULL_RETURN"}
-                              title="Issue Credit Note / Sales Return"
+                              disabled={inv.creditNoteStatus === "FULL_RETURN" || !canWriteInvoice || !deepRules.canVoidBill}
+                              title={
+                                !deepRules.canVoidBill
+                                  ? `Void / Sales Return Restricted for ${activeRole}`
+                                  : !canWriteInvoice
+                                    ? `View-Only Access (${activeRole})`
+                                    : "Issue Credit Note / Sales Return"
+                              }
                               onClick={() => setReturningInvoice(inv)}
-                              className="h-8 px-2.5 rounded-md border-slate-200 text-xs font-semibold text-slate-700 whitespace-nowrap"
+                              className={cn(
+                                "h-8 px-2.5 rounded-md border-slate-200 text-xs font-semibold whitespace-nowrap",
+                                !deepRules.canVoidBill || !canWriteInvoice
+                                  ? "text-slate-400 bg-slate-50 cursor-not-allowed"
+                                  : "text-slate-700 hover:text-amber-800"
+                              )}
                             >
                               <RotateCcw className="mr-1 h-3.5 w-3.5 text-amber-700" />
                               Return

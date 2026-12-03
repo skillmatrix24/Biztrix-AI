@@ -37,6 +37,7 @@ import type {
   SplitPaymentEntry,
 } from "@/lib/billing-engine";
 import { getEWayModeLabel, type EWayBillDetails } from "@/lib/eway-bill";
+import type { RbacDeepRules } from "@/lib/staff-payroll";
 
 interface ReconciliationPanelProps {
   selectedCustomerId: string;
@@ -83,6 +84,9 @@ interface ReconciliationPanelProps {
   ewayDetails?: EWayBillDetails;
   isEWayRequired?: boolean;
   onOpenEWayModal?: () => void;
+  deepRules?: RbacDeepRules;
+  canWriteBilling?: boolean;
+  activeRole?: string;
 }
 
 export function ReconciliationPanel({
@@ -130,6 +134,9 @@ export function ReconciliationPanel({
   ewayDetails,
   isEWayRequired = false,
   onOpenEWayModal,
+  deepRules,
+  canWriteBilling = true,
+  activeRole,
 }: ReconciliationPanelProps) {
   const [editingCouponId, setEditingCouponId] = useState<string | null>(null);
   const [tempOverrideValue, setTempOverrideValue] = useState("");
@@ -288,28 +295,35 @@ export function ReconciliationPanel({
             <Tag className="h-3.5 w-3.5 text-primary" />
             Promo / Loyalty Coupon
           </Label>
-          <div className="flex gap-2">
-            <Input
-              placeholder="Enter coupon code"
-              value={couponCode || ""}
-              onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  handleApplyCoupon();
-                }
-              }}
-              className="h-9 rounded-lg font-mono text-xs uppercase border-slate-200 bg-slate-50/70"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => handleApplyCoupon()}
-              className="h-9 px-3.5 rounded-lg border-slate-200 text-xs font-semibold text-primary shrink-0"
-            >
-              Apply
-            </Button>
-          </div>
+          {deepRules?.canApplyDiscount === false ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-2.5 text-xs text-amber-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>Coupon and bill discounts are disabled for {activeRole || "your role"}.</span>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Input
+                placeholder="Enter coupon code"
+                value={couponCode || ""}
+                onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleApplyCoupon();
+                  }
+                }}
+                className="h-9 rounded-lg font-mono text-xs uppercase border-slate-200 bg-slate-50/70"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleApplyCoupon()}
+                className="h-9 px-3.5 rounded-lg border-slate-200 text-xs font-semibold text-primary shrink-0"
+              >
+                Apply
+              </Button>
+            </div>
+          )}
 
           {appliedCoupons.length > 0 && (
             <div className="space-y-2 pt-1">
@@ -440,13 +454,37 @@ export function ReconciliationPanel({
                     <Input
                       type="number"
                       min={0}
-                      placeholder="0"
+                      disabled={deepRules?.canApplyDiscount === false}
+                      placeholder={deepRules?.canApplyDiscount === false ? "Restricted" : "0"}
                       value={manualDiscount || ""}
-                      onChange={(e) =>
-                        setManualDiscount(Math.max(0, parseFloat(e.target.value) || 0))
-                      }
+                      onChange={(e) => {
+                        const val = Math.max(0, parseFloat(e.target.value) || 0);
+                        if (
+                          deepRules?.maxDiscountPercent !== undefined &&
+                          deepRules.maxDiscountPercent < 100 &&
+                          totals.grossSubtotal > 0
+                        ) {
+                          const maxAllowed = (totals.grossSubtotal * deepRules.maxDiscountPercent) / 100;
+                          if (val > maxAllowed) {
+                            setManualDiscount(Number(maxAllowed.toFixed(2)));
+                            return;
+                          }
+                        }
+                        setManualDiscount(val);
+                      }}
                       className="h-9 sm:h-8 text-xs font-mono tabular-nums bg-white"
                     />
+                    {deepRules?.canApplyDiscount === false && (
+                      <p className="text-[10px] text-red-500 font-medium">Restricted by role policy</p>
+                    )}
+                    {deepRules?.canApplyDiscount !== false &&
+                      deepRules?.maxDiscountPercent !== undefined &&
+                      deepRules.maxDiscountPercent < 100 && (
+                        <p className="text-[10px] text-slate-500">
+                          Role cap: Max {deepRules.maxDiscountPercent}% (₹
+                          {((totals.grossSubtotal * deepRules.maxDiscountPercent) / 100).toFixed(0)})
+                        </p>
+                      )}
                   </div>
                   <div className="space-y-1">
                     <Label className="text-[11px] font-semibold text-slate-600">
@@ -547,26 +585,30 @@ export function ReconciliationPanel({
                 >
                   Full
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleSplitPayment(false);
-                    setPaidAmount(String(Math.round(totals.finalPayout / 2)));
-                  }}
-                  className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700"
-                >
-                  50%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleSplitPayment(false);
-                    setPaidAmount("0");
-                  }}
-                  className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-red-700"
-                >
-                  Udhaar
-                </button>
+                {deepRules?.canAllowUdhaar !== false && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleSplitPayment(false);
+                        setPaidAmount(String(Math.round(totals.finalPayout / 2)));
+                      }}
+                      className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700"
+                    >
+                      50%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleSplitPayment(false);
+                        setPaidAmount("0");
+                      }}
+                      className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-red-700"
+                    >
+                      Udhaar
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
                   aria-pressed={isSplitPayment}
@@ -582,6 +624,19 @@ export function ReconciliationPanel({
                 </button>
               </div>
             </div>
+
+            {deepRules?.canAllowUdhaar === false && totals.dueAmount > 0 && (
+              <div className="rounded-lg border border-red-200 bg-red-50/80 p-2.5 text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-red-600" />
+                <div>
+                  <p className="font-semibold">Udhaar / Credit Restricted</p>
+                  <p className="text-[11px] text-red-600">
+                    Your role ({activeRole || "Staff"}) does not have permission to leave unpaid balance.
+                    Please collect the full amount ({currencySymbol}{totals.finalPayout.toLocaleString("en-IN")}) to complete checkout.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {!isSplitPayment ? (
               <>
@@ -864,15 +919,23 @@ export function ReconciliationPanel({
         <div className="space-y-2.5">
           <Button
             type="button"
-            disabled={!selectedCustomerId || isSaving}
+            disabled={
+              !selectedCustomerId ||
+              isSaving ||
+              canWriteBilling === false ||
+              (deepRules?.canAllowUdhaar === false && !isQuotation && !isRewardSyncMode && totals.dueAmount > 0)
+            }
             onClick={handleSave}
             className={cn(
               "w-full h-11 rounded-lg text-sm font-bold text-white",
-              isQuotation
-                ? "bg-amber-600 hover:bg-amber-700"
-                : isRewardSyncMode
-                  ? "bg-emerald-700 hover:bg-emerald-800"
-                  : "bg-primary hover:bg-primary/90"
+              canWriteBilling === false ||
+                (deepRules?.canAllowUdhaar === false && !isQuotation && !isRewardSyncMode && totals.dueAmount > 0)
+                ? "bg-slate-400 cursor-not-allowed hover:bg-slate-400"
+                : isQuotation
+                  ? "bg-amber-600 hover:bg-amber-700"
+                  : isRewardSyncMode
+                    ? "bg-emerald-700 hover:bg-emerald-800"
+                    : "bg-primary hover:bg-primary/90"
             )}
           >
             {isSaving ? (
@@ -880,6 +943,10 @@ export function ReconciliationPanel({
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                 Saving...
               </>
+            ) : canWriteBilling === false ? (
+              `View-Only Mode (${activeRole || "Role"} Locked)`
+            ) : deepRules?.canAllowUdhaar === false && !isQuotation && !isRewardSyncMode && totals.dueAmount > 0 ? (
+              "Full Payment Required (No Udhaar)"
             ) : isQuotation ? (
               "Save Quotation"
             ) : isRewardSyncMode ? (

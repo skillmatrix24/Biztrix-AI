@@ -72,6 +72,8 @@ import { WhatsAppShareModal } from "@/app/invoices/components/WhatsAppShareModal
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota, isCreatedInCurrentMonth } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 
 export type BillItem = BillingLineItem;
 
@@ -79,6 +81,15 @@ function BillingContent() {
   const firestore = useFirestore();
   const { user } = useUser();
   const searchParams = useSearchParams();
+  const {
+    activeRole,
+    getAccessLevel,
+    canWrite: canWriteModule,
+    deepRules,
+  } = useRoleAccess();
+
+  const billingAccessLevel = getAccessLevel("Billing (POS) & Invoice Checkout");
+  const canWriteBilling = canWriteModule("Billing (POS) & Invoice Checkout");
 
   const incomingCustomerId = searchParams.get("customerId");
   const incomingAmount = searchParams.get("amount");
@@ -627,9 +638,30 @@ function BillingContent() {
     setEwayDetails(createDefaultEWayDetails({ fromPincode: defaultFromPincode }));
   };
 
+  const handleUserResetBill = () => {
+    if (!deepRules.canVoidBill && hasActiveDraft) {
+      toast({
+        variant: "destructive",
+        title: "Void / Cancel Bill Restricted",
+        description: `Your role (${activeRole}) is not permitted to cancel or void active bill drafts.`,
+      });
+      return;
+    }
+    resetBillDraft();
+  };
+
   const handleApplyCoupon = async (codeParam?: string) => {
     const code = (codeParam || couponCode).toUpperCase().trim();
     if (!code || !businessId) return;
+
+    if (!deepRules.canApplyDiscount) {
+      toast({
+        variant: "destructive",
+        title: "Discounts Restricted",
+        description: `Your role (${activeRole}) is not permitted to apply discount coupons.`,
+      });
+      return;
+    }
 
     const alreadyApplied = appliedCoupons.some((c) => c.code === code);
     if (alreadyApplied) {
@@ -903,6 +935,62 @@ function BillingContent() {
   const handleSave = async () => {
     if (isSaving) return;
     if (!selectedCustomerId || !businessId) return;
+
+    if (!canWriteBilling) {
+      toast({
+        variant: "destructive",
+        title: "Write Permission Restricted",
+        description: `Your role (${activeRole}) only has view access. Creating invoices or quotations is not permitted.`,
+      });
+      return;
+    }
+
+    if (!isQuotation && !isRewardSyncMode && !deepRules.canAllowUdhaar && totals.dueAmount > 0) {
+      toast({
+        variant: "destructive",
+        title: "Udhaar Not Permitted",
+        description: `Your role (${activeRole}) cannot generate bills with unpaid balance. Please collect full payment of ${currencySymbol}${totals.finalPayout.toLocaleString("en-IN")}.`,
+      });
+      return;
+    }
+
+    if (!deepRules.canApplyDiscount && (totals.manualDiscountApplied > 0 || totals.couponApplied > 0)) {
+      toast({
+        variant: "destructive",
+        title: "Discounts Restricted",
+        description: `Your role (${activeRole}) cannot apply discounts or coupons.`,
+      });
+      return;
+    }
+
+    if (
+      deepRules.maxDiscountPercent !== undefined &&
+      deepRules.maxDiscountPercent < 100 &&
+      totals.grossSubtotal > 0
+    ) {
+      const totalDisc = totals.manualDiscountApplied + totals.couponApplied;
+      const maxAllowedDisc = (totals.grossSubtotal * deepRules.maxDiscountPercent) / 100;
+      if (totalDisc > maxAllowedDisc + 0.5) {
+        toast({
+          variant: "destructive",
+          title: "Discount Limit Exceeded",
+          description: `Maximum discount allowed for ${activeRole} is ${deepRules.maxDiscountPercent}%.`,
+        });
+        return;
+      }
+    }
+
+    if (!deepRules.canGiveFreebie) {
+      const hasFreebie = items.some((i) => i.price === 0 && (i.originalPrice || 0) > 0);
+      if (hasFreebie) {
+        toast({
+          variant: "destructive",
+          title: "Freebies Restricted",
+          description: `Your role (${activeRole}) cannot issue items at ₹0 price.`,
+        });
+        return;
+      }
+    }
 
     if (isQuotation && quoteQuota.isReached) {
       toast({
@@ -1803,6 +1891,15 @@ function BillingContent() {
     );
   }
 
+  if (billingAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Billing (POS) & Invoice Checkout"
+        roleName={activeRole}
+      />
+    );
+  }
+
   const hasActiveDraft =
     Boolean(selectedCustomerId) ||
     items.length > 0 ||
@@ -1843,7 +1940,7 @@ function BillingContent() {
           isInterState={isInterState}
           projectId={incomingProjectId}
           hasActiveDraft={hasActiveDraft}
-          onResetBill={resetBillDraft}
+          onResetBill={handleUserResetBill}
         />
 
         {linkedLead && (
@@ -1926,6 +2023,7 @@ function BillingContent() {
                 isQuotation={isQuotation}
                 currencySymbol={currencySymbol}
                 onOpenSplitBill={handleOpenSplitBill}
+                deepRules={deepRules}
               />
             ) : (
               <section className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/50 p-6 flex items-start gap-3">
@@ -1967,22 +2065,34 @@ function BillingContent() {
                   <Button
                     type="button"
                     size="sm"
-                    disabled={!selectedCustomerId || isSaving}
+                    disabled={
+                      !selectedCustomerId ||
+                      isSaving ||
+                      canWriteBilling === false ||
+                      (deepRules?.canAllowUdhaar === false && !isQuotation && totals.dueAmount > 0)
+                    }
                     onClick={handleSave}
                     className={cn(
                       "h-9 px-3.5 rounded-lg text-xs font-bold text-white whitespace-nowrap",
-                      isQuotation
-                        ? "bg-amber-600 hover:bg-amber-700"
-                        : isRewardSyncMode
-                          ? "bg-emerald-700 hover:bg-emerald-800"
-                          : "bg-primary hover:bg-primary/90"
+                      canWriteBilling === false ||
+                        (deepRules?.canAllowUdhaar === false && !isQuotation && totals.dueAmount > 0)
+                        ? "bg-slate-500 cursor-not-allowed hover:bg-slate-500"
+                        : isQuotation
+                          ? "bg-amber-600 hover:bg-amber-700"
+                          : isRewardSyncMode
+                            ? "bg-emerald-700 hover:bg-emerald-800"
+                            : "bg-primary hover:bg-primary/90"
                     )}
                   >
-                    {isQuotation
-                      ? "Save Quote"
-                      : isRewardSyncMode
-                        ? "Sync Rewards"
-                        : "Complete Sale"}
+                    {canWriteBilling === false
+                      ? "View-Only"
+                      : deepRules?.canAllowUdhaar === false && !isQuotation && totals.dueAmount > 0
+                        ? "No Udhaar"
+                        : isQuotation
+                          ? "Save Quote"
+                          : isRewardSyncMode
+                            ? "Sync Rewards"
+                            : "Complete Sale"}
                   </Button>
                 </div>
               </div>
@@ -2035,6 +2145,9 @@ function BillingContent() {
               ewayDetails={ewayDetails}
               isEWayRequired={ewayCheck.required}
               onOpenEWayModal={() => setIsEWayModalOpen(true)}
+              deepRules={deepRules}
+              canWriteBilling={canWriteBilling}
+              activeRole={activeRole}
             />
           </div>
         </div>

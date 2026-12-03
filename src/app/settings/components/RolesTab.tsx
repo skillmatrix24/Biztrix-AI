@@ -59,6 +59,7 @@ import {
   updateRbacDeepRule,
 } from "@/lib/staff-payroll";
 import { cn } from "@/lib/utils";
+import { useRoleAccess } from "@/hooks/use-role-access";
 
 interface RolesTabProps {
   business: any;
@@ -80,6 +81,7 @@ export function RolesTab({
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [isResetting, setIsResetting] = useState(false);
   const [viewMode, setViewMode] = useState<"inspector" | "matrix">("inspector");
+  const roleAccess = useRoleAccess();
 
   // Dynamic roles defined by user/system
   const dynamicRoles = useMemo(
@@ -509,13 +511,45 @@ export function RolesTab({
               })}
             </div>
 
-            {/* Quick Helper Badge */}
-            <div className="text-[11px] text-slate-500 flex items-center gap-1">
-              <Info className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
-              <span>
-                Configuring permissions for{" "}
-                <strong className="text-slate-800">{activeRoleName}</strong>
-              </span>
+            {/* Quick Helper Badge & Test Mode Button */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                <Info className="h-3.5 w-3.5 text-indigo-500 shrink-0" />
+                <span>
+                  Configuring for <strong className="text-slate-800">{activeRoleName}</strong>
+                </span>
+              </div>
+
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => {
+                  if (roleAccess.isSimulating && roleAccess.activeRole === selectedRoleKey) {
+                    roleAccess.stopSimulation();
+                    toast({
+                      title: "Test Mode Exited",
+                      description: "Returned to standard administrator view.",
+                    });
+                  } else {
+                    roleAccess.startSimulation(selectedRoleKey);
+                    toast({
+                      title: `Testing as "${activeRoleName}" Active!`,
+                      description: `Role policies and deep controls for "${activeRoleName}" are now live in your browser. Open Billing, Inventory, Customers or Cashbook to test!`,
+                    });
+                  }
+                }}
+                className={cn(
+                  "h-7 px-2.5 rounded-lg text-xs font-bold gap-1.5 transition-all shadow-xs",
+                  roleAccess.isSimulating && roleAccess.activeRole === selectedRoleKey
+                    ? "bg-amber-500 text-slate-950 hover:bg-amber-400 border border-amber-600"
+                    : "bg-slate-900 text-white hover:bg-slate-800"
+                )}
+              >
+                <Eye className="h-3.5 w-3.5" />
+                {roleAccess.isSimulating && roleAccess.activeRole === selectedRoleKey
+                  ? `Active Test: "${activeRoleName}" (Click to Exit)`
+                  : `Test "${activeRoleName}" in App`}
+              </Button>
             </div>
           </div>
 
