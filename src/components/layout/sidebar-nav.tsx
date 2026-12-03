@@ -79,7 +79,7 @@ import { Badge } from "@/components/ui/badge";
 import { useUser, useDoc, useFirestore, useMemoFirebase } from "@/firebase";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { resolveCoreMenuState } from "@/lib/marketplace-catalog";
-import { resolveEffectivePermission, isStaffAdminRole } from "@/lib/staff-payroll";
+import { resolveEffectivePermission, isStaffAdminRole, getModuleForRoute } from "@/lib/staff-payroll";
 import { useRoleAccess } from "@/hooks/use-role-access";
 import { doc } from "firebase/firestore";
 import { differenceInDays, parseISO } from "date-fns";
@@ -300,22 +300,9 @@ export function SidebarNav() {
       const role = userRole || 'staff';
       const rbac = business?.rbacMatrix;
 
-      if (item.href === '/dashboard') return true;
-      if (item.href.startsWith('/billing')) return resolveEffectivePermission(rbac, "Billing (POS) & Invoice Checkout", role);
-      if (item.href.startsWith('/invoices')) return resolveEffectivePermission(rbac, "Invoices, Receipts & E-Way Bills", role);
-      if (item.href.startsWith('/accounting/gst')) return resolveEffectivePermission(rbac, "Invoices, Receipts & E-Way Bills", role);
-      if (item.href.startsWith('/quotations')) return resolveEffectivePermission(rbac, "Quotations & Estimates", role);
-      if (item.href.startsWith('/inventory')) return resolveEffectivePermission(rbac, "Inventory & Stock Adjustments", role);
-      if (item.href.startsWith('/leads')) return resolveEffectivePermission(rbac, "Sales CRM & Lead Pipeline", role);
-      if (item.href.startsWith('/customers') || item.href.startsWith('/vendors')) {
-        return resolveEffectivePermission(rbac, "Customer & Vendor Directories", role);
-      }
-      if (item.href.startsWith('/daily-entries')) return resolveEffectivePermission(rbac, "Staff Attendance & Daily Entries", role);
-      if (item.href.startsWith('/team')) return resolveEffectivePermission(rbac, "Staff Payroll & Wage Payouts", role);
-      if (item.href.startsWith('/accounting')) return resolveEffectivePermission(rbac, "Accounting, Ledgers & Cashbook", role);
-      if (item.href.startsWith('/settings')) return resolveEffectivePermission(rbac, "OS Settings & Role Configuration", role);
-
-      return true;
+      const moduleName = getModuleForRoute(item.href);
+      if (!moduleName) return false;
+      return resolveEffectivePermission(rbac, moduleName, role);
     });
 
     if (roleFilteredItems.length === 0) return null;
@@ -399,7 +386,7 @@ export function SidebarNav() {
       </SidebarHeader>
       
       <SidebarContent className="scrollbar-hide py-4 space-y-1 overflow-y-auto text-left">
-        {isPlatformOwner && !isAgent && (
+        {isPlatformOwner && !isSimulating && !isAgent && (
           <SidebarGroup>
             <SidebarGroupLabel className="group-data-[collapsible=icon]:hidden text-[11px] font-semibold text-slate-500 mb-1 px-3">Platform Master</SidebarGroupLabel>
             <SidebarMenu className="px-2 space-y-0.5">
@@ -439,7 +426,7 @@ export function SidebarNav() {
         <NavGroup label="Back Office" items={backOfficeItems} hideForAgent />
         <NavGroup label="Store Builder" items={storeItems} hideForAgent />
         
-        {!isAgent && (
+        {!isAgent && (isAdmin && !isSimulating ? true : resolveEffectivePermission(business?.rbacMatrix, "OS Settings & Role Configuration", userRole)) && (
           <SidebarGroup className="mt-2">
             <SidebarMenu className="px-2">
               <SidebarMenuItem>
@@ -460,22 +447,24 @@ export function SidebarNav() {
 
       <SidebarFooter className="border-t border-slate-200 p-4 bg-white space-y-2">
         <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton 
-              asChild 
-              tooltip="Settings" 
-              onClick={closeOnMobile}
-              className={cn(
-                "h-9 rounded-xl px-3 transition-colors font-medium",
-                (pathname === '/settings' || pathname === '/profile') ? "bg-slate-900 text-white font-semibold hover:bg-slate-900 hover:text-white" : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-              )}
-            >
-              <Link href={isAgent ? "/profile" : "/settings"}>
-                <SettingsIcon className={cn("h-4 w-4", (pathname === '/settings' || pathname === '/profile') ? "text-white" : "text-slate-500")} />
-                <span className="text-xs">{isAgent ? "My Profile" : "OS Settings"}</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          {(isAgent || (isAdmin && !isSimulating) || resolveEffectivePermission(business?.rbacMatrix, "OS Settings & Role Configuration", userRole)) && (
+            <SidebarMenuItem>
+              <SidebarMenuButton 
+                asChild 
+                tooltip="Settings" 
+                onClick={closeOnMobile}
+                className={cn(
+                  "h-9 rounded-xl px-3 transition-colors font-medium",
+                  (pathname === '/settings' || pathname === '/profile') ? "bg-slate-900 text-white font-semibold hover:bg-slate-900 hover:text-white" : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                )}
+              >
+                <Link href={isAgent ? "/profile" : "/settings"}>
+                  <SettingsIcon className={cn("h-4 w-4", (pathname === '/settings' || pathname === '/profile') ? "text-white" : "text-slate-500")} />
+                  <span className="text-xs">{isAgent ? "My Profile" : "OS Settings"}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          )}
         </SidebarMenu>
       </SidebarFooter>
     </Sidebar>

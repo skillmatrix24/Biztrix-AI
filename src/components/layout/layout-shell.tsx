@@ -22,10 +22,12 @@ import { collection, query, where, doc } from 'firebase/firestore';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { BottomNav } from '@/components/layout/bottom-nav';
-import { QuickActionFAB } from '@/components/layout/quick-action-fab';
 import { DevelopmentBanner } from '@/components/layout/development-banner';
 import { RoleSimulationBanner } from '@/components/layout/RoleSimulationBanner';
 import { isAuthPathname, isStandaloneFullPageRoute } from '@/lib/responsive-shell';
+import { useRoleAccess } from '@/hooks/use-role-access';
+import { getModuleForRoute } from '@/lib/staff-payroll';
+import { AccessDeniedCard } from '@/components/ui/access-denied-card';
 
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -44,6 +46,23 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
                         
   const isHybridRoute = Boolean(pathname?.startsWith('/marketplace') || pathname === '/pricing');
   const isActuallyLoggedIn = user && !user.isAnonymous;
+
+  const roleAccess = useRoleAccess();
+  const activeRole = roleAccess.activeRole;
+  const isSimulating = roleAccess.isSimulating;
+  const exitSimulation = roleAccess.stopSimulation;
+  const isAdmin = roleAccess.isAdmin;
+
+  const currentRouteModule = useMemo(() => getModuleForRoute(pathname), [pathname]);
+  const isCurrentRouteDenied = useMemo(() => {
+    if (!currentRouteModule) return false;
+    if (isAdmin && !isSimulating) return false;
+    if (isSimulating && (pathname.startsWith('/settings') || pathname.startsWith('/owner'))) {
+      return false;
+    }
+    const level = roleAccess.getAccessLevel(currentRouteModule);
+    return level === 'none';
+  }, [currentRouteModule, isAdmin, isSimulating, pathname, roleAccess]);
 
   const userProfileRef = useMemoFirebase(() => 
     !isUserLoading && user?.uid && !user.isAnonymous ? doc(firestore, 'users', user.uid) : null
@@ -237,12 +256,20 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           </header>
           <main className="flex-1 px-3.5 py-4 sm:px-5 sm:py-5 md:p-6 lg:p-8 w-full max-w-[1600px] mx-auto overflow-x-hidden pb-28 md:pb-10">
             {business?.bannerConfig && <DevelopmentBanner config={business.bannerConfig} />}
-            {children}
+            {isCurrentRouteDenied && currentRouteModule ? (
+              <AccessDeniedCard
+                moduleName={currentRouteModule}
+                roleName={activeRole}
+                isSimulating={isSimulating}
+                onExitSimulation={exitSimulation}
+              />
+            ) : (
+              children
+            )}
           </main>
 
           <div className="md:hidden">
             <BottomNav />
-            <QuickActionFAB />
           </div>
         </SidebarInset>
       </div>

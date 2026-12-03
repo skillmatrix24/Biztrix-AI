@@ -51,6 +51,8 @@ import { cn } from "@/lib/utils";
 import { useUser, useFirestore, useDoc, useMemoFirebase } from "@/firebase";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { resolveCoreMenuState } from "@/lib/marketplace-catalog";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { getModuleForRoute, resolveEffectivePermission } from "@/lib/staff-payroll";
 import { doc } from "firebase/firestore";
 import { 
   DropdownMenu, 
@@ -139,9 +141,34 @@ export function BottomNav() {
     return combined;
   }, [customNavLinks, businessId]);
 
+  const roleAccess = useRoleAccess();
+  const effectiveRole = roleAccess.activeRole || (userProfile?.role || 'staff').toLowerCase();
+  const isAdmin = roleAccess.isAdmin;
+  const isSimulating = roleAccess.isSimulating;
+  const isAgent = effectiveRole === 'agent';
+
+  const roleConfig = useMemo(() => business?.mobileLayout?.[effectiveRole] || {}, [business, effectiveRole]);
+  const footerStyle = roleConfig.footerStyle || 'solid';
+  const centerFloat = roleConfig.centerFloat || false;
+
   const checkIsLocked = useCallback((item: any) => {
     if (!item) return true;
     if (item.isCustom) return false;
+
+    // RBAC permission check
+    if (!(isAdmin && !isSimulating)) {
+      if (isAgent) {
+        const allowedAgent = ['Dashboard', 'Home', 'Property Catalog', 'Catalog', 'Real Estate Customers', 'Target', 'Agent Performance', 'Profile'];
+        if (!allowedAgent.includes(item.label) && item.href !== '/profile') return true;
+      } else {
+        const moduleName = getModuleForRoute(item.href);
+        if (moduleName) {
+          const allowed = resolveEffectivePermission(business?.rbacMatrix, moduleName, effectiveRole);
+          if (!allowed) return true;
+        }
+      }
+    }
+
     if (!item.suiteId && !item.addonId) {
       if (item.href) {
         const coreState = resolveCoreMenuState(item.href, { limits, business });
@@ -153,11 +180,7 @@ export function BottomNav() {
     const isSuiteActive = item.suiteId && activeAddonIds.includes(item.suiteId);
     const isAddonActive = item.addonId && activeAddonIds.includes(item.addonId);
     return !isSuiteActive && !isAddonActive;
-  }, [activeAddonIds, limits, business]);
-
-  const roleConfig = useMemo(() => business?.mobileLayout?.[userRole] || {}, [business, userRole]);
-  const footerStyle = roleConfig.footerStyle || 'solid';
-  const centerFloat = roleConfig.centerFloat || false;
+  }, [activeAddonIds, limits, business, isAdmin, isSimulating, isAgent, effectiveRole]);
 
   const { footerItems, moreItems } = useMemo(() => {
     const layout = roleConfig;
@@ -172,7 +195,7 @@ export function BottomNav() {
     const activeMorePaths = normalizedMore.filter((id: string) => !checkIsLocked(fullRegistry[id]));
 
     if (activeFooterPaths.length === 0) {
-      const defaults = userRole === 'agent' 
+      const defaults = effectiveRole === 'agent' 
         ? ["/dashboard", "/properties", "/properties/leads", "/profile"]
         : ["/dashboard", "/billing", "/inventory", "/ai-insights", "/settings"];
       
@@ -188,7 +211,7 @@ export function BottomNav() {
       footerItems: activeFooterPaths.map((id: string) => ({ ...fullRegistry[id], href: fullRegistry[id].href || id })),
       moreItems: activeMorePaths.map((id: string) => ({ ...fullRegistry[id], href: fullRegistry[id].href || id }))
     };
-  }, [roleConfig, userRole, activeAddonIds, fullRegistry, businessId]);
+  }, [roleConfig, effectiveRole, activeAddonIds, fullRegistry, businessId, checkIsLocked]);
 
   const showMoreButton = moreItems.length > 0 || footerItems.length > 5;
   const displayNav = useMemo(() => {

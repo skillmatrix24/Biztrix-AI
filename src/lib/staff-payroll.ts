@@ -1217,6 +1217,86 @@ export const DEFAULT_RBAC_MATRIX: RolePermissionRule[] = [
     agent: false,
   },
   {
+    module: "Customer Care & Support Desk",
+    category: "CRM",
+    description: "Resolve customer tickets, feedback logs, and customer service escalation",
+    admin: true,
+    manager: true,
+    supervisor: true,
+    staff: true,
+    agent: false,
+  },
+  {
+    module: "Loyalty Program & Rewards",
+    category: "Marketing",
+    description: "Configure customer loyalty tier points, coupon vouchers, and rewards redemption",
+    admin: true,
+    manager: true,
+    supervisor: false,
+    staff: false,
+    agent: false,
+  },
+  {
+    module: "WhatsApp Automation & Marketing",
+    category: "Marketing",
+    description: "Execute WhatsApp broadcast marketing campaigns, automated chat flows, and ROI analytics",
+    admin: true,
+    manager: true,
+    supervisor: false,
+    staff: false,
+    agent: false,
+  },
+  {
+    module: "Online Storefront & Orders",
+    category: "Sales",
+    description: "Manage e-commerce storefront, digital product catalog, funnels, and store orders",
+    admin: true,
+    manager: true,
+    supervisor: false,
+    staff: false,
+    agent: false,
+  },
+  {
+    module: "Fixed Expenses & Commitments",
+    category: "Finance",
+    description: "Track recurring store overheads, rent, EMIs, vendor contracts, and commitments",
+    admin: true,
+    manager: false,
+    supervisor: false,
+    staff: false,
+    agent: false,
+  },
+  {
+    module: "Projects & Task Management",
+    category: "Operations",
+    description: "Track business milestones, payment disbursement requests, and team notes",
+    admin: true,
+    manager: true,
+    supervisor: true,
+    staff: false,
+    agent: false,
+  },
+  {
+    module: "Real Estate & Property Catalog",
+    category: "Operations",
+    description: "Manage property listings, real estate inquiries, and agent performance rewards",
+    admin: true,
+    manager: true,
+    supervisor: false,
+    staff: false,
+    agent: true,
+  },
+  {
+    module: "Solar Operations & Engineering",
+    category: "Operations",
+    description: "Track solar plant installations, site surveys, system engineering, and AMC contracts",
+    admin: true,
+    manager: true,
+    supervisor: false,
+    staff: false,
+    agent: false,
+  },
+  {
     module: "OS Settings & Role Configuration",
     category: "System",
     description: "Configure business branding, payment gateways, thermal printers, and RBAC matrix",
@@ -1695,5 +1775,72 @@ export function updateRbacDeepRule<K extends keyof RbacDeepRules>(
   roleRules[ruleKey] = ruleValue;
   nextStore[normKey] = roleRules;
   return nextStore;
+}
+
+/**
+ * Maps an app pathname to its corresponding RBAC module name.
+ * Returns null if the route is not an RBAC-controlled business module (e.g. auth, profile).
+ */
+export function getModuleForRoute(pathname: string): string | null {
+  if (!pathname) return null;
+  const cleanPath = pathname.split('?')[0].split('#')[0];
+
+  if (cleanPath === '/dashboard') return "Dashboard & Executive KPIs";
+  if (cleanPath.startsWith('/billing')) return "Billing (POS) & Invoice Checkout";
+  if (cleanPath.startsWith('/invoices')) return "Invoices, Receipts & E-Way Bills";
+  if (cleanPath.startsWith('/accounting/gst')) return "Invoices, Receipts & E-Way Bills";
+  if (cleanPath.startsWith('/quotations')) return "Quotations & Estimates";
+  if (cleanPath.startsWith('/inventory')) return "Inventory & Stock Adjustments";
+  if (cleanPath.startsWith('/leads')) return "Sales CRM & Lead Pipeline";
+  if (cleanPath.startsWith('/customers') || cleanPath.startsWith('/vendors')) {
+    return "Customer & Vendor Directories";
+  }
+  if (cleanPath.startsWith('/daily-entries') || cleanPath.startsWith('/batch-entry')) {
+    return "Staff Attendance & Daily Entries";
+  }
+  if (cleanPath.startsWith('/team') || cleanPath.startsWith('/staff')) {
+    return "Staff Payroll & Wage Payouts";
+  }
+  if (cleanPath.startsWith('/accounting')) return "Accounting, Ledgers & Cashbook";
+
+  // SOLAR OPERATIONS & ENGINEERING
+  if (cleanPath.startsWith('/solar')) return "Solar Operations & Engineering";
+
+  // CUSTOMER CARE & SUPPORT DESK
+  if (cleanPath.startsWith('/support') || cleanPath.startsWith('/feedback') || cleanPath.startsWith('/complaints')) {
+    return "Customer Care & Support Desk";
+  }
+
+  // LOYALTY PROGRAM & REWARDS
+  if (cleanPath.startsWith('/loyalty')) return "Loyalty Program & Rewards";
+
+  // REAL ESTATE & PROPERTY CATALOG
+  if (cleanPath.startsWith('/properties')) return "Real Estate & Property Catalog";
+
+  // WHATSAPP AUTOMATION & MARKETING
+  if (cleanPath.startsWith('/whatsapp-automation') || cleanPath.startsWith('/marketing')) {
+    return "WhatsApp Automation & Marketing";
+  }
+
+  // FIXED EXPENSES & COMMITMENTS
+  if (cleanPath.startsWith('/fixed-expenses')) return "Fixed Expenses & Commitments";
+
+  // PROJECTS & TASK MANAGEMENT
+  if (cleanPath.startsWith('/payment-requests') || cleanPath.startsWith('/projects') || cleanPath.startsWith('/notes')) {
+    return "Projects & Task Management";
+  }
+
+  // ONLINE STOREFRONT & ORDERS
+  if (cleanPath.startsWith('/website')) return "Online Storefront & Orders";
+
+  // DASHBOARD & EXECUTIVE KPIS
+  if (cleanPath.startsWith('/ai-insights')) return "Dashboard & Executive KPIs";
+
+  // OS SETTINGS & ROLE CONFIGURATION
+  if (cleanPath.startsWith('/marketplace') || cleanPath.startsWith('/settings')) {
+    return "OS Settings & Role Configuration";
+  }
+
+  return null;
 }
 

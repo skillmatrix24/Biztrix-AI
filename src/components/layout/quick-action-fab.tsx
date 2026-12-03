@@ -33,7 +33,7 @@ const MASTER_FAB_REGISTRY: Record<string, { label: string, icon: any, color: str
 };
 
 export function QuickActionFAB() {
-  const [isOpen, setIsOpen] = useState(false);
+  return null;
   const { user } = useUser();
   const firestore = useFirestore();
 

@@ -113,6 +113,8 @@ import { collection, serverTimestamp, doc, writeBatch, query, orderBy, limit } f
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 import { evaluateCoreQuota } from "@/lib/marketplace-catalog";
 import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
+import { useRoleAccess } from "@/hooks/use-role-access";
+import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 import { 
   advanceDueDate, 
   isPaidInCurrentCycle, 
@@ -162,6 +164,14 @@ export default function FixedExpensesPage() {
   , [firestore, user?.uid, isUserLoading, user?.isAnonymous]);
   const { data: userProfile, isLoading: isProfileLoading } = useDoc<any>(userProfileRef);
   const businessId = userProfile?.businessId;
+
+  // Granular RBAC Access Control
+  const roleAccess = useRoleAccess();
+  const activeRole = roleAccess.activeRole;
+  const isSimulating = roleAccess.isSimulating;
+  const exitSimulation = roleAccess.stopSimulation;
+  const fixedExpensesAccessLevel = roleAccess.getAccessLevel("Fixed Expenses & Commitments");
+  const canWrite = roleAccess.canWrite("Fixed Expenses & Commitments");
 
   const businessRef = useMemoFirebase(() => 
     businessId ? doc(firestore, 'businesses', businessId) : null
@@ -1036,6 +1046,17 @@ export default function FixedExpensesPage() {
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <p className="text-xs text-slate-500 font-medium">Loading recurring overheads...</p>
       </div>
+    );
+  }
+
+  if (fixedExpensesAccessLevel === "none") {
+    return (
+      <AccessDeniedCard
+        moduleName="Fixed Expenses & Commitments"
+        roleName={activeRole}
+        isSimulating={isSimulating}
+        onExitSimulation={exitSimulation}
+      />
     );
   }
 

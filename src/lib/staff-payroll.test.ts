@@ -38,6 +38,7 @@ import {
   resolveDeepRules,
   updateRbacDeepRule,
   RBAC_ACCESS_LEVELS,
+  getModuleForRoute,
 } from "./staff-payroll";
 
 test("planAttendanceAction: clicking + Save on an already Present member updates instead of deleting", () => {
@@ -435,7 +436,7 @@ test("team directory CSV export and import handle formula neutralization, aliase
 });
 
 test("RBAC matrix resolution: default fallbacks, admin lockout protection, and manual permission editing", () => {
-  assert.equal(DEFAULT_RBAC_MATRIX.length, 11);
+  assert.equal(DEFAULT_RBAC_MATRIX.length, 19);
   assert.equal(normalizeRoleKey("Field Agent"), "field_agent");
   assert.equal(normalizeRoleKey("Manager "), "manager");
 
@@ -557,6 +558,54 @@ test("4-way granular access levels and Petpooja-style deep action rules", () => 
   const resolvedCustomStaff = resolveDeepRules(updatedRules, "staff");
   assert.equal(resolvedCustomStaff.maxDiscountPercent, 12);
   assert.equal(resolvedCustomStaff.hideCostPrice, true); // untouched fields keep defaults
+});
+
+test("getModuleForRoute: binds all suite and sidebar routes to valid RBAC modules", () => {
+  const allModules = new Set(DEFAULT_RBAC_MATRIX.map((m) => m.module));
+
+  const testRoutes: Record<string, string> = {
+    "/dashboard": "Dashboard & Executive KPIs",
+    "/billing": "Billing (POS) & Invoice Checkout",
+    "/invoices": "Invoices, Receipts & E-Way Bills",
+    "/accounting/gst": "Invoices, Receipts & E-Way Bills",
+    "/quotations": "Quotations & Estimates",
+    "/inventory": "Inventory & Stock Adjustments",
+    "/leads": "Sales CRM & Lead Pipeline",
+    "/customers": "Customer & Vendor Directories",
+    "/vendors": "Customer & Vendor Directories",
+    "/daily-entries": "Staff Attendance & Daily Entries",
+    "/batch-entry": "Staff Attendance & Daily Entries",
+    "/team": "Staff Payroll & Wage Payouts",
+    "/staff": "Staff Payroll & Wage Payouts",
+    "/accounting": "Accounting, Ledgers & Cashbook",
+    "/solar/operations": "Solar Operations & Engineering",
+    "/support": "Customer Care & Support Desk",
+    "/feedback": "Customer Care & Support Desk",
+    "/complaints": "Customer Care & Support Desk",
+    "/loyalty": "Loyalty Program & Rewards",
+    "/properties": "Real Estate & Property Catalog",
+    "/whatsapp-automation": "WhatsApp Automation & Marketing",
+    "/marketing": "WhatsApp Automation & Marketing",
+    "/fixed-expenses": "Fixed Expenses & Commitments",
+    "/payment-requests": "Projects & Task Management",
+    "/projects": "Projects & Task Management",
+    "/notes": "Projects & Task Management",
+    "/website": "Online Storefront & Orders",
+    "/ai-insights": "Dashboard & Executive KPIs",
+    "/marketplace": "OS Settings & Role Configuration",
+    "/settings": "OS Settings & Role Configuration",
+  };
+
+  for (const [route, expectedModule] of Object.entries(testRoutes)) {
+    const resolved = getModuleForRoute(route);
+    assert.equal(resolved, expectedModule, `Mismatch for route: ${route}`);
+    assert.equal(allModules.has(expectedModule), true, `Module not in matrix: ${expectedModule}`);
+  }
+
+  // Non-business routes return null
+  assert.equal(getModuleForRoute("/login"), null);
+  assert.equal(getModuleForRoute("/signup"), null);
+  assert.equal(getModuleForRoute("/profile"), null);
 });
 
 
