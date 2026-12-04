@@ -71,8 +71,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { 
   Dialog, 
   DialogContent, 
@@ -234,7 +234,50 @@ export default function InventoryPage() {
   const [archiveReason, setArchiveReason] = useState("");
   const [isDeleteAlertOpen, setIsDeleteAlertOpen] = useState(false);
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
-  const [barcodeProduct, setBarcodeProduct] = useState<Product | null>(null);
+  // Multi-SKU Selection & Barcode Printing State
+  const [selectedProductIds, setSelectedProductIds] = useState<Set<string>>(new Set());
+  const [barcodeModalProducts, setBarcodeModalProducts] = useState<Product[]>([]);
+  const [isBarcodeModalOpen, setIsBarcodeModalOpen] = useState(false);
+
+  const handleToggleSelectProduct = (productId: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(productId)) {
+        next.delete(productId);
+      } else {
+        next.add(productId);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleSelectAll = () => {
+    const allIds = paginatedProducts.map((p) => p.id);
+    const allSelected = allIds.length > 0 && allIds.every((id) => selectedProductIds.has(id));
+    setSelectedProductIds((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        for (const id of allIds) next.delete(id);
+      } else {
+        for (const id of allIds) next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const openMultiBarcodeModal = () => {
+    const chosen = productList.filter((p: Product) => selectedProductIds.has(p.id));
+    if (chosen.length === 0) return;
+    setBarcodeModalProducts(chosen);
+    setIsBarcodeModalOpen(true);
+  };
+
+  const openSingleBarcodeModal = (product: Product, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setBarcodeModalProducts([product]);
+    setIsBarcodeModalOpen(true);
+  };
 
   // Stock Adjustment Dialog State
   const [isStockAdjustOpen, setIsStockAdjustOpen] = useState(false);
@@ -953,12 +996,56 @@ export default function InventoryPage() {
           </div>
         </div>
 
+        {/* Bulk Action Bar for Selected Products */}
+        {selectedProductIds.size > 0 && (
+          <div className="bg-slate-900 text-white px-4 py-2.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md animate-in fade-in duration-150 mb-3 text-left">
+            <div className="flex items-center gap-2.5 text-xs">
+              <span className="font-bold bg-amber-400 text-slate-950 px-2 py-0.5 rounded-md text-[11px] font-mono">
+                {selectedProductIds.size}
+              </span>
+              <span className="font-semibold text-slate-200">
+                {selectedProductIds.size === 1 ? "Product selected" : "Products selected for batch barcode printing"}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={openMultiBarcodeModal}
+                className="h-8 px-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg gap-1.5 shadow-xs"
+              >
+                <Barcode className="h-3.5 w-3.5 text-slate-950" />
+                Print Barcode Labels ({selectedProductIds.size} SKUs)
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setSelectedProductIds(new Set())}
+                className="h-8 px-2 text-xs text-slate-300 hover:text-white hover:bg-white/10 rounded-lg"
+              >
+                Clear Selection
+              </Button>
+            </div>
+          </div>
+        )}
+
         {/* Products Table */}
         <div className="overflow-x-auto scrollbar-hide">
           <Table className="min-w-[1000px]">
             <TableHeader>
               <TableRow className="bg-slate-50/80 border-b border-slate-200 hover:bg-slate-50/80">
-                <TableHead className="pl-6 text-xs font-semibold text-slate-600 h-11">Product / SKU</TableHead>
+                <TableHead className="w-12 pl-4 pr-1 text-center h-11">
+                  <Checkbox
+                    checked={
+                      paginatedProducts.length > 0 &&
+                      paginatedProducts.every((p) => selectedProductIds.has(p.id))
+                    }
+                    onCheckedChange={handleToggleSelectAll}
+                    aria-label="Select all products on page"
+                  />
+                </TableHead>
+                <TableHead className="pl-3 text-xs font-semibold text-slate-600 h-11">Product / SKU</TableHead>
                 <TableHead className="text-xs font-semibold text-slate-600 h-11">Category</TableHead>
                 <TableHead className="text-right text-xs font-semibold text-slate-600 h-11">Pricing (MRP / Online)</TableHead>
                 <TableHead className="text-center text-xs font-semibold text-slate-600 h-11">Stock level</TableHead>
@@ -969,14 +1056,14 @@ export default function InventoryPage() {
             <TableBody>
               {isLoading ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-44 text-center">
+                  <TableCell colSpan={7} className="h-44 text-center">
                     <Loader2 className="h-6 w-6 animate-spin mx-auto mb-2 text-slate-400" />
                     <span className="text-xs font-medium text-slate-500">Loading master inventory...</span>
                   </TableCell>
                 </TableRow>
               ) : paginatedProducts.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-44 text-center text-slate-500 text-sm">
+                  <TableCell colSpan={7} className="h-44 text-center text-slate-500 text-sm">
                     No products found matching your filter criteria.
                   </TableCell>
                 </TableRow>
@@ -985,18 +1072,29 @@ export default function InventoryPage() {
                   const isLow = product.stock <= product.minThreshold && product.stock > 0;
                   const isOut = product.stock <= 0;
                   const isArchived = Boolean(product.isArchived);
+                  const isSelected = selectedProductIds.has(product.id);
 
                   return (
                     <TableRow
                       key={product.id}
                       className={cn(
                         "hover:bg-slate-50/80 cursor-pointer group transition-colors border-b border-slate-100",
-                        isArchived && "opacity-60 bg-slate-50/50"
+                        isArchived && "opacity-60 bg-slate-50/50",
+                        isSelected && "bg-amber-50/50 hover:bg-amber-50/70"
                       )}
                       onClick={() => handleSelectProductForDrawer(product)}
                     >
+                      {/* Selection Checkbox */}
+                      <TableCell className="pl-4 pr-1 text-center" onClick={(e) => e.stopPropagation()}>
+                        <Checkbox
+                          checked={isSelected}
+                          onCheckedChange={() => handleToggleSelectProduct(product.id)}
+                          aria-label={`Select ${product.name}`}
+                        />
+                      </TableCell>
+
                       {/* Name & SKU */}
-                      <TableCell className="pl-6 py-3.5">
+                      <TableCell className="pl-3 py-3.5">
                         <div className="flex items-center gap-3">
                           <div className="h-10 w-10 rounded-xl bg-slate-100 overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center">
                             {product.images && product.images[0] ? (
@@ -1119,10 +1217,7 @@ export default function InventoryPage() {
                             className="h-8 px-2 text-xs font-medium text-slate-700 border-slate-200 hover:bg-slate-100 rounded-lg"
                             title="Print Barcode Stickers"
                             aria-label={`Print barcode for ${product.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setBarcodeProduct(product);
-                            }}
+                            onClick={(e) => openSingleBarcodeModal(product, e)}
                           >
                             <Barcode className="h-3.5 w-3.5 mr-1 text-slate-600" /> Barcode
                           </Button>
@@ -1624,7 +1719,7 @@ export default function InventoryPage() {
                 <Button
                   variant="outline"
                   className="h-10 px-3 rounded-xl font-medium text-xs border-slate-200"
-                  onClick={() => setBarcodeProduct(selectedProduct)}
+                  onClick={() => openSingleBarcodeModal(selectedProduct)}
                 >
                   <Barcode className="h-3.5 w-3.5 mr-1 text-slate-700" /> Barcode
                 </Button>
@@ -1655,13 +1750,16 @@ export default function InventoryPage() {
       </Sheet>
 
       {/* Barcode Labels Modal */}
-      {barcodeProduct && (
+      {isBarcodeModalOpen && (
         <BarcodeLabelsModal
-          product={barcodeProduct}
+          products={barcodeModalProducts}
           businessName={business?.name || "BIZTRIX STORE"}
           currencySymbol={currencySymbol}
-          isOpen={!!barcodeProduct}
-          onClose={() => setBarcodeProduct(null)}
+          isOpen={isBarcodeModalOpen}
+          onClose={() => {
+            setIsBarcodeModalOpen(false);
+            setBarcodeModalProducts([]);
+          }}
         />
       )}
     </div>

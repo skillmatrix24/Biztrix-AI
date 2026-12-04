@@ -271,7 +271,7 @@ test('buildCurrentTabCsv and buildExecutiveSummaryCsv produce clean, unshifted s
 
 test('computeExecutiveReport excludes gifted complimentary memberships from customer udhaar', () => {
   const report = computeExecutiveReport({
-    transactions: [],
+    cashbook: [],
     orders: [],
     products: [],
     customers: [

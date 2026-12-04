@@ -63,6 +63,7 @@ import {
   type ReportLedgerTab,
   type ReportModuleKey,
 } from "@/lib/dashboard-report";
+import type { DashboardVisibleSections } from "@/lib/dashboard-rbac";
 import { format, subDays } from "date-fns";
 
 export interface AllInOneReportDashboardProps {
@@ -98,6 +99,7 @@ export interface AllInOneReportDashboardProps {
     cashPaidToday: number;
   } | null;
   onUnpinDailyPulse?: () => void;
+  visibleSections?: DashboardVisibleSections;
 }
 
 const DATE_RANGE_OPTIONS: Array<{ id: ReportDateRange; label: string }> = [
@@ -137,6 +139,7 @@ export function AllInOneReportDashboard({
   onDismissBrief,
   dailyPulse = null,
   onUnpinDailyPulse,
+  visibleSections,
 }: AllInOneReportDashboardProps) {
   const [dateRange, setDateRange] = useState<ReportDateRange>("month");
   const [selectedModule, setSelectedModule] = useState<ReportModuleKey>("all");
@@ -212,14 +215,15 @@ export function AllInOneReportDashboard({
     ]
   );
 
-  // Available visible ledger tabs based on active modules and selectedModule filter
+  // Available visible ledger tabs based on active modules, selectedModule filter, and RBAC permissions
   const visibleLedgerTabs = useMemo(() => {
     const tabs: Array<{ id: ReportLedgerTab; label: string; count: number }> = [];
 
     const canShowTx =
-      selectedModule === "all" ||
+      (selectedModule === "all" ||
       selectedModule === "cashbook" ||
-      selectedModule === "billing";
+      selectedModule === "billing") &&
+      (visibleSections ? visibleSections.canViewCashbookAndBalances : true);
     if (canShowTx && report.activeModules.hasCashbook) {
       tabs.push({
         id: "transactions",
@@ -229,7 +233,8 @@ export function AllInOneReportDashboard({
     }
 
     const canShowInv =
-      selectedModule === "all" || selectedModule === "inventory";
+      (selectedModule === "all" || selectedModule === "inventory") &&
+      (visibleSections ? visibleSections.canViewInventory : true);
     if (canShowInv && report.activeModules.hasInventory) {
       tabs.push({
         id: "inventory",
@@ -239,7 +244,8 @@ export function AllInOneReportDashboard({
     }
 
     const canShowBal =
-      selectedModule === "all" || selectedModule === "balances";
+      (selectedModule === "all" || selectedModule === "balances") &&
+      (visibleSections ? visibleSections.canViewCashbookAndBalances : true);
     if (canShowBal && report.activeModules.hasBalances) {
       tabs.push({
         id: "balances",
@@ -249,7 +255,8 @@ export function AllInOneReportDashboard({
     }
 
     const canShowCrm =
-      selectedModule === "all" || selectedModule === "crm";
+      (selectedModule === "all" || selectedModule === "crm") &&
+      (visibleSections ? visibleSections.canViewCrm : true);
     if (canShowCrm && report.activeModules.hasCrm) {
       tabs.push({
         id: "crm",
@@ -259,7 +266,8 @@ export function AllInOneReportDashboard({
     }
 
     const canShowOps =
-      selectedModule === "all" || selectedModule === "operations";
+      (selectedModule === "all" || selectedModule === "operations") &&
+      (visibleSections ? visibleSections.canViewOperationsTasks : true);
     if (canShowOps && report.activeModules.hasOperations) {
       tabs.push({
         id: "operations",
@@ -270,7 +278,8 @@ export function AllInOneReportDashboard({
 
     const canShowSolar =
       (selectedModule === "all" || selectedModule === "solar") &&
-      report.activeModules.hasSolar;
+      report.activeModules.hasSolar &&
+      (visibleSections ? visibleSections.canViewSolar : true);
     if (canShowSolar) {
       tabs.push({
         id: "solar",
@@ -281,7 +290,8 @@ export function AllInOneReportDashboard({
 
     const canShowProp =
       (selectedModule === "all" || selectedModule === "property") &&
-      report.activeModules.hasProperty;
+      report.activeModules.hasProperty &&
+      (visibleSections ? visibleSections.canViewProperty : true);
     if (canShowProp) {
       tabs.push({
         id: "property",
@@ -301,7 +311,37 @@ export function AllInOneReportDashboard({
     report.operationsRows.length,
     report.solarRows.length,
     report.propertyRows.length,
+    visibleSections,
   ]);
+
+  // Filter available module selector options based on RBAC visibleSections
+  const filteredModuleOptions = useMemo(() => {
+    return report.availableModuleOptions.filter((opt) => {
+      if (opt.id === "all") return true;
+      if (opt.id === "cashbook" || opt.id === "balances") {
+        return visibleSections ? visibleSections.canViewCashbookAndBalances : true;
+      }
+      if (opt.id === "billing") {
+        return visibleSections ? visibleSections.canViewSalesAndOrders : true;
+      }
+      if (opt.id === "inventory") {
+        return visibleSections ? visibleSections.canViewInventory : true;
+      }
+      if (opt.id === "crm") {
+        return visibleSections ? visibleSections.canViewCrm : true;
+      }
+      if (opt.id === "operations") {
+        return visibleSections ? visibleSections.canViewOperationsTasks : true;
+      }
+      if (opt.id === "solar") {
+        return visibleSections ? visibleSections.canViewSolar : true;
+      }
+      if (opt.id === "property") {
+        return visibleSections ? visibleSections.canViewProperty : true;
+      }
+      return true;
+    });
+  }, [report.availableModuleOptions, visibleSections]);
 
   // Ensure activeLedgerTab safely auto-resets if current tab is hidden by module filter
   useEffect(() => {
@@ -447,7 +487,7 @@ export function AllInOneReportDashboard({
     }> = [];
 
     if (selectedModule === "all") {
-      if (report.activeModules.hasBilling) {
+      if (report.activeModules.hasBilling && (visibleSections ? visibleSections.canViewRevenue : true)) {
         cards.push({
           id: "sales",
           title: "Gross Sales",
@@ -455,22 +495,24 @@ export function AllInOneReportDashboard({
           secondary: `${report.salesTxnCount} sales · ${report.ordersCount} orders`,
         });
       }
-      if (report.activeModules.hasCashbook) {
-        cards.push({
-          id: "outflow",
-          title: "Total Outflow",
-          primary: `${currencySymbol}${report.totalOutflow.toLocaleString("en-IN")}`,
-          secondary: `Inflow: ${currencySymbol}${report.totalInflow.toLocaleString("en-IN")}`,
-        });
-        cards.push({
-          id: "net_cashflow",
-          title: "Net Cashflow",
-          primary: `${report.netCashflow < 0 ? "-" : ""}${currencySymbol}${Math.abs(report.netCashflow).toLocaleString("en-IN")}`,
-          primaryClass: report.netCashflow >= 0 ? "text-emerald-700" : "text-red-700",
-          secondary: `Net margin: ${report.profitMarginPct}%`,
-        });
+      if (report.activeModules.hasCashbook && (visibleSections ? visibleSections.canViewCashbookAndBalances : true)) {
+        if (visibleSections ? visibleSections.canViewProfitAndMargin : true) {
+          cards.push({
+            id: "outflow",
+            title: "Total Outflow",
+            primary: `${currencySymbol}${report.totalOutflow.toLocaleString("en-IN")}`,
+            secondary: `Inflow: ${currencySymbol}${report.totalInflow.toLocaleString("en-IN")}`,
+          });
+          cards.push({
+            id: "net_cashflow",
+            title: "Net Cashflow",
+            primary: `${report.netCashflow < 0 ? "-" : ""}${currencySymbol}${Math.abs(report.netCashflow).toLocaleString("en-IN")}`,
+            primaryClass: report.netCashflow >= 0 ? "text-emerald-700" : "text-red-700",
+            secondary: `Net margin: ${report.profitMarginPct}%`,
+          });
+        }
       }
-      if (report.activeModules.hasBalances) {
+      if (report.activeModules.hasBalances && (visibleSections ? visibleSections.canViewCashbookAndBalances : true)) {
         cards.push({
           id: "udhaar",
           title: "Receivables (Udhaar)",
@@ -485,16 +527,27 @@ export function AllInOneReportDashboard({
           secondary: `${report.payableVendorCount} unpaid suppliers`,
         });
       }
-      if (report.activeModules.hasInventory) {
-        cards.push({
-          id: "inventory",
-          title: "Stock Cost Value",
-          primary: `${currencySymbol}${Math.round(report.inventoryCostValue).toLocaleString("en-IN")}`,
-          secondary: `${report.lowStockItems.length} low · ${report.activeSkuCount} SKUs`,
-          secondaryClass: report.lowStockItems.length > 0 ? "text-amber-700 font-semibold" : undefined,
-        });
+      if (report.activeModules.hasInventory && (visibleSections ? visibleSections.canViewInventory : true)) {
+        const canSeeCost = visibleSections ? visibleSections.canViewCostPrice : true;
+        if (canSeeCost) {
+          cards.push({
+            id: "inventory",
+            title: "Stock Cost Value",
+            primary: `${currencySymbol}${Math.round(report.inventoryCostValue).toLocaleString("en-IN")}`,
+            secondary: `${report.lowStockItems.length} low · ${report.activeSkuCount} SKUs`,
+            secondaryClass: report.lowStockItems.length > 0 ? "text-amber-700 font-semibold" : undefined,
+          });
+        } else {
+          cards.push({
+            id: "inventory",
+            title: "Active Products (SKUs)",
+            primary: `${report.activeSkuCount} SKUs`,
+            secondary: `${report.lowStockItems.length} low stock items`,
+            secondaryClass: report.lowStockItems.length > 0 ? "text-amber-700 font-semibold" : undefined,
+          });
+        }
       }
-      if (report.activeModules.hasSolar) {
+      if (report.activeModules.hasSolar && (visibleSections ? visibleSections.canViewSolar : true)) {
         cards.push({
           id: "solar_pipeline",
           title: "Solar Pipeline & Sites",
@@ -502,7 +555,7 @@ export function AllInOneReportDashboard({
           secondary: `${report.solarInquiriesCount} Leads · ${currencySymbol}${report.solarQuotesValue.toLocaleString("en-IN")}`,
         });
       }
-      if (report.activeModules.hasProperty) {
+      if (report.activeModules.hasProperty && (visibleSections ? visibleSections.canViewProperty : true)) {
         cards.push({
           id: "property_portfolio",
           title: "Property Portfolio",
@@ -816,7 +869,7 @@ export function AllInOneReportDashboard({
                 <SelectValue placeholder="All Active Modules" />
               </SelectTrigger>
               <SelectContent className="rounded-xl border border-slate-300 shadow-md">
-                {report.availableModuleOptions.map((opt) => (
+                {filteredModuleOptions.map((opt) => (
                   <SelectItem key={opt.id} value={opt.id} className="text-xs font-medium">
                     {opt.label}
                   </SelectItem>
@@ -987,7 +1040,7 @@ export function AllInOneReportDashboard({
       )}
 
       {/* PINNED DAILY TEAM PULSE WIDGET */}
-      {dailyPulse && (
+      {dailyPulse && (visibleSections ? visibleSections.canViewTeamPulse : true) && (
         <section
           aria-label="Daily team pulse"
           className="rounded-2xl border border-slate-300 bg-white px-4 py-3.5 sm:px-5 print:hidden shadow-xs"
@@ -1060,7 +1113,7 @@ export function AllInOneReportDashboard({
       )}
 
       {/* AI STRATEGY SUMMARY BANNER */}
-      {!isBriefDismissed && (
+      {!isBriefDismissed && (visibleSections ? visibleSections.canViewExecutiveBrief : true) && (
         <section
           aria-label="AI Executive morning brief"
           className="rounded-2xl border border-slate-800 bg-slate-900 p-4 sm:p-5 text-white shadow-xs"
@@ -1078,9 +1131,9 @@ export function AllInOneReportDashboard({
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
                     {format(new Date(), "dd MMMM yyyy")}
                   </span>
-                  {brief?.confidenceScore && (
+                  {(brief as any)?.confidenceScore && (
                     <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[10px] font-mono font-semibold">
-                      {brief.confidenceScore}% confidence
+                      {(brief as any).confidenceScore}% confidence
                     </span>
                   )}
                 </div>
@@ -1177,7 +1230,8 @@ export function AllInOneReportDashboard({
       </section>
 
       {/* ANALYTICS CHARTS & CATEGORY BREAKDOWN (7 / 5 SPLIT) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+      {(visibleSections ? (visibleSections.canViewRevenue || visibleSections.canViewCashbookAndBalances) : true) && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
         {/* CASHFLOW & REVENUE CHART */}
         <section className="xl:col-span-7 rounded-2xl border border-slate-300 bg-white p-4 sm:p-5 flex flex-col justify-between gap-4 min-w-0 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1339,7 +1393,8 @@ export function AllInOneReportDashboard({
             </Link>
           </div>
         </section>
-      </div>
+        </div>
+      )}
 
       {/* ACTIVE DEPARTMENTS CONSOLIDATED MATRIX */}
       <section className="rounded-2xl border border-slate-300 bg-white overflow-hidden shadow-xs">
