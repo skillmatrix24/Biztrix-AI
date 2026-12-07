@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   MessageSquare,
   ArrowLeft,
@@ -15,8 +15,10 @@ import {
   Loader2,
   BadgeCheck,
   MessageCircle,
+  Lock,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { SectionCard } from "@/components/ui/editorial";
@@ -24,12 +26,15 @@ import {
   useFirestore,
   useDoc,
   useMemoFirebase,
-  updateDocumentNonBlocking,
 } from "@/firebase";
-import { doc, serverTimestamp } from "firebase/firestore";
+import { doc } from "firebase/firestore";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "@/hooks/use-toast";
+import {
+  getVerifiedFeedbackTrackingAction,
+  submitFeedbackCustomerReplyAction,
+} from "@/app/actions/public-service-actions";
 
 export default function CustomerFeedbackTrackPage(props: {
   params: { businessId: string; feedbackId: string };
@@ -37,21 +42,8 @@ export default function CustomerFeedbackTrackPage(props: {
   const { businessId, feedbackId } = props.params;
   const firestore = useFirestore();
 
-  const feedbackRef = useMemoFirebase(
-    () =>
-      businessId && feedbackId
-        ? doc(firestore, "businesses", businessId, "feedback", feedbackId)
-        : null,
-    [firestore, businessId, feedbackId]
-  );
-  const {
-    data: feedback,
-    isLoading: isFeedbackLoading,
-    error,
-  } = useDoc<any>(feedbackRef);
-
   const bizRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business } = useDoc<any>(bizRef);
@@ -65,8 +57,64 @@ export default function CustomerFeedbackTrackPage(props: {
   );
   const { data: formConfig } = useDoc<any>(configRef);
 
+  const [feedback, setFeedback] = useState<any>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [requiresVerification, setRequiresVerification] = useState(false);
+  const [verifyContact, setVerifyContact] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [replyText, setReplyText] = useState("");
   const [isReplying, setIsReplying] = useState(false);
+
+  const fetchFeedback = useCallback(async (contact?: string) => {
+    if (!businessId || !feedbackId) return;
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const res = await getVerifiedFeedbackTrackingAction({
+        businessId,
+        feedbackId,
+        customerContact: contact,
+      });
+
+      if (res.requiresContactVerification) {
+        setRequiresVerification(true);
+        if (contact) {
+          setLoadError(res.error || "Verification failed. Please check your contact information.");
+        }
+      } else if (res.success && res.feedback) {
+        setFeedback(res.feedback);
+        setRequiresVerification(false);
+        setLoadError(null);
+      } else {
+        setLoadError(res.error || "Feedback ticket not found.");
+      }
+    } catch (err: any) {
+      setLoadError(err.message || "Failed to load feedback ticket.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [businessId, feedbackId]);
+
+  useEffect(() => {
+    fetchFeedback();
+  }, [fetchFeedback]);
+
+  const handleVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyContact.trim()) {
+      toast({
+        variant: "destructive",
+        title: "Missing Information",
+        description: "Please enter your mobile number or email address.",
+      });
+      return;
+    }
+    setIsVerifying(true);
+    await fetchFeedback(verifyContact.trim());
+    setIsVerifying(false);
+  };
 
   const STATUS_CONFIG: Record<
     string,
@@ -103,25 +151,50 @@ export default function CustomerFeedbackTrackPage(props: {
     },
   };
 
-  const handleSendReply = () => {
+  const handleSendReply = async () => {
     if (!replyText.trim() || !feedback || !businessId) return;
     setIsReplying(true);
 
-    const newReply = {
-      text: replyText,
-      author: feedback.customerName,
-      timestamp: new Date().toISOString(),
-      role: "customer",
-    };
+    try {
+      const res = await submitFeedbackCustomerReplyAction({
+        businessId,
+        feedbackId,
+        replyText: replyText.trim(),
+        authorName: feedback.customerName,
+        customerContact: verifyContact,
+      });
 
-    updateDocumentNonBlocking(feedbackRef!, {
-      replies: [...(feedback.replies || []), newReply],
-      updatedAt: serverTimestamp(),
-    });
+      if (!res.success) {
+        throw new Error(res.error || "Failed to send reply");
+      }
 
-    setReplyText("");
-    setIsReplying(false);
-    toast({ title: "Reply Sent", description: "The team has been notified." });
+      const newReply = {
+        text: replyText.trim(),
+        author: feedback.customerName,
+        timestamp: new Date().toISOString(),
+        role: "customer",
+      };
+
+      setFeedback((prev: any) =>
+        prev
+          ? {
+              ...prev,
+              replies: [...(prev.replies || []), newReply],
+            }
+          : prev
+      );
+
+      setReplyText("");
+      toast({ title: "Reply Sent", description: "The team has been notified." });
+    } catch (e: any) {
+      toast({
+        variant: "destructive",
+        title: "Reply Failed",
+        description: e.message || "Failed to submit reply.",
+      });
+    } finally {
+      setIsReplying(false);
+    }
   };
 
   const whatsappNumber =
@@ -134,7 +207,7 @@ export default function CustomerFeedbackTrackPage(props: {
       )}`
     : null;
 
-  if (isFeedbackLoading) {
+  if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <Loader2 className="h-8 w-8 animate-spin text-slate-500" />
@@ -142,11 +215,77 @@ export default function CustomerFeedbackTrackPage(props: {
     );
   }
 
-  if (error || !feedback) {
+  if (requiresVerification) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-6 text-left font-body">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-8 space-y-6">
+          <div className="h-14 w-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-700">
+            <Lock className="h-7 w-7" />
+          </div>
+          <div className="text-center space-y-2">
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">
+              Customer Verification
+            </h2>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              To protect customer privacy, please verify the mobile number or email
+              associated with feedback ticket <span className="font-mono font-bold text-slate-900">{feedbackId.slice(-8).toUpperCase()}</span>.
+            </p>
+          </div>
+
+          <form onSubmit={handleVerifySubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="verify-contact" className="text-xs font-semibold text-slate-700">
+                Registered Mobile or Email
+              </Label>
+              <Input
+                id="verify-contact"
+                type="text"
+                required
+                value={verifyContact}
+                onChange={(e) => setVerifyContact(e.target.value)}
+                placeholder="e.g. 9876543210 or name@example.com"
+                className="h-11 rounded-xl bg-slate-50 border-slate-200 text-sm font-medium"
+              />
+            </div>
+
+            {loadError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 font-medium">
+                {loadError}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              disabled={isVerifying || !verifyContact.trim()}
+              className="w-full h-11 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl"
+            >
+              {isVerifying ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <>
+                  <ShieldCheck className="h-4 w-4 mr-2" /> Verify & Access Feedback
+                </>
+              )}
+            </Button>
+          </form>
+
+          <div className="text-center">
+            <Button asChild variant="ghost" className="text-xs text-slate-500 hover:text-slate-900">
+              <Link href="/">
+                <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Return Home
+              </Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !feedback) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
         <h2 className="text-xl font-bold text-slate-900">
-          Feedback Ticket Not Found
+          {loadError || "Feedback Ticket Not Found"}
         </h2>
         <Button asChild variant="outline" className="mt-4 rounded-xl border-slate-200">
           <Link href="/">Return Home</Link>
@@ -290,8 +429,8 @@ export default function CustomerFeedbackTrackPage(props: {
                       </div>
                     </div>
                     <p className="text-xs text-slate-500 font-mono tabular-nums px-1">
-                      {feedback.createdAt?.toDate
-                        ? feedback.createdAt.toDate().toLocaleString()
+                      {feedback.createdAt
+                        ? (typeof feedback.createdAt === "string" ? new Date(feedback.createdAt).toLocaleString() : feedback.createdAt?.toDate ? feedback.createdAt.toDate().toLocaleString() : "Submitted")
                         : "Submitted"}
                     </p>
                   </div>

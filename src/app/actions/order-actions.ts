@@ -48,11 +48,16 @@ export async function updateOrderStatus(params: UpdateOrderStatusParams): Promis
 }> {
   const { userId, businessId, orderId, newStatus, note, trackingNumber, courierName, idToken } = params;
 
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return { success: false, error: "AUTHENTICATION_TOKEN_REQUIRED" };
+  }
+
   const auth = await authenticateMerchantServer({
     userId,
     requestedBusinessId: businessId,
     idToken,
     allowedRoles: ["owner", "admin", "manager"],
+    requireIdToken: true,
   });
   if (!auth.authorized || !auth.businessId || !auth.uid) {
     return { success: false, error: auth.error || "UNAUTHORIZED" };
@@ -324,11 +329,16 @@ export async function cancelMerchantOrder(params: CancelOrderParams): Promise<{
 }> {
   const { userId, businessId, orderId, reason, idToken } = params;
 
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return { success: false, error: "AUTHENTICATION_TOKEN_REQUIRED" };
+  }
+
   const auth = await authenticateMerchantServer({
     userId,
     requestedBusinessId: businessId,
     idToken,
     allowedRoles: ["owner", "admin", "manager"],
+    requireIdToken: true,
   });
   if (!auth.authorized || !auth.businessId || !auth.uid) {
     return { success: false, error: auth.error || "UNAUTHORIZED" };
@@ -621,11 +631,16 @@ export async function fetchCustomerProfile(
   customer?: any;
   error?: string;
 }> {
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return { success: false, error: "AUTHENTICATION_TOKEN_REQUIRED" };
+  }
+
   const auth = await authenticateMerchantServer({
     userId,
     requestedBusinessId: businessId,
     idToken,
     allowedRoles: ["owner", "admin", "manager"],
+    requireIdToken: true,
   });
   if (!auth.authorized || !auth.businessId) {
     return { success: false, error: auth.error || "UNAUTHORIZED" };

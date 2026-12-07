@@ -49,6 +49,8 @@ import {
 import { toast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { resolvePortalCustomerBusinessAction } from "@/app/actions/customer-portal-actions";
+import { submitSolarServiceRequestAction } from "@/app/actions/public-service-actions";
 
 const CATEGORIES = [
   { id: "GENERAL_SERVICE", label: "General Service" },
@@ -77,29 +79,36 @@ export default function PublicServiceRequestForm() {
     }
     async function resolve() {
       if (isUserLoading) return;
-      if (!user?.phoneNumber) {
+      if (!user) {
         setIsIdentityLoading(false);
         return;
       }
       setIsIdentityLoading(true);
       try {
-        const phone = user.phoneNumber.replace("+91", "");
-        const businessesSnap = await getDocs(
-          collection(firestore, "businesses")
-        );
-        for (const bizDoc of businessesSnap.docs) {
+        const idToken = await user.getIdToken();
+        const res = await resolvePortalCustomerBusinessAction({
+          idToken,
+          preferredBusinessId: bIdFromUrl,
+        });
+
+        if (res.success && res.businessId && res.customer) {
+          setBusinessId(res.businessId);
+          setCustomer(res.customer);
+        } else if (bIdFromUrl && user.phoneNumber) {
+          const phone = user.phoneNumber.replace("+91", "");
           const q = query(
-            collection(firestore, "businesses", bizDoc.id, "customers"),
+            collection(firestore, "businesses", bIdFromUrl, "customers"),
             where("phone", "==", phone),
             limit(1)
           );
           const s = await getDocs(q);
           if (!s.empty) {
-            setBusinessId(bizDoc.id);
+            setBusinessId(bIdFromUrl);
             setCustomer({ ...s.docs[0].data(), id: s.docs[0].id });
-            break;
           }
         }
+      } catch (e) {
+        console.error("Identity lookup failed", e);
       } finally {
         setIsIdentityLoading(false);
       }
@@ -137,6 +146,15 @@ export default function PublicServiceRequestForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) {
+      toast({
+        variant: "destructive",
+        title: "Authentication Required",
+        description: "Please sign in to submit a service request.",
+      });
+      return;
+    }
+
     if (!businessId || !customer || !formData.installationId) {
       toast({
         variant: "destructive",
@@ -148,53 +166,37 @@ export default function PublicServiceRequestForm() {
 
     setIsSubmitting(true);
     try {
-      const serviceRef = collection(
-        firestore,
-        "businesses",
-        businessId,
-        "solarServiceRequests"
-      );
-      const install = installations.find(
-        (i) => i.id === formData.installationId
-      );
+      const idToken = await user.getIdToken();
+      const priorityFormatted =
+        formData.priority === "high"
+          ? "HIGH"
+          : formData.priority === "emergency"
+            ? "EMERGENCY"
+            : formData.priority === "low"
+              ? "LOW"
+              : "NORMAL";
 
-      await addDocumentNonBlocking(serviceRef, {
-        ...formData,
+      const res = await submitSolarServiceRequestAction({
+        idToken,
         businessId,
-        customerId: customer.id,
-        customerName: customer.name,
-        customerPhone: customer.phone,
-        warrantyId: install?.activeWarrantyId || null,
-        status: "OPEN",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        installationId: formData.installationId,
+        category: formData.category,
+        description: formData.description,
+        priority: priorityFormatted,
       });
 
-      const bizSnap = await getDoc(doc(firestore, "businesses", businessId));
-      const bizData = bizSnap.data();
-      if (bizData?.ownerId) {
-        addDocumentNonBlocking(
-          collection(firestore, "businesses", businessId, "notifications"),
-          {
-            businessId,
-            recipientId: bizData.ownerId,
-            title: "New Customer Service Request",
-            message: `${customer.name} raised a ticket for ${formData.category}`,
-            type: "service",
-            isRead: false,
-            createdAt: serverTimestamp(),
-          }
-        );
+      if (!res.success) {
+        throw new Error(res.error || "Submission failed.");
       }
 
       setIsSuccess(true);
       toast({ title: "Service Request Submitted" });
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Submission failed.",
+        description: e.message || "Submission failed.",
       });
     } finally {
       setIsSubmitting(false);

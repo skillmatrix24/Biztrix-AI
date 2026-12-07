@@ -1,37 +1,118 @@
 "use client";
 
-import { Suspense } from "react";
-import { CheckCircle2, IdCard, ArrowRight, Globe, Share2, Printer, Loader2 } from "lucide-react";
+import { Suspense, useState, useEffect } from "react";
+import { CheckCircle2, IdCard, ArrowRight, Globe, Share2, Printer, Loader2, ShieldAlert, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { useFirestore, useDoc, useMemoFirebase } from "@/firebase";
+import { useFirestore, useDoc, useMemoFirebase, useUser } from "@/firebase";
 import { doc } from "firebase/firestore";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { getVerifiedLoyaltyMembershipAction } from "@/app/actions/public-service-actions";
 
 function SuccessContent() {
   const searchParams = useSearchParams();
   const firestore = useFirestore();
+  const { user, isUserLoading } = useUser();
   const id = searchParams.get("id");
   const bId = searchParams.get("bId");
 
-  const memberRef = useMemoFirebase(
-    () => (id && bId ? doc(firestore, "businesses", bId, "memberships", id) : null),
-    [firestore, id, bId]
-  );
-  const { data: member, isLoading } = useDoc<any>(memberRef);
+  const [member, setMember] = useState<any>(null);
+  const [isVerifyingMember, setIsVerifyingMember] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   const businessRef = useMemoFirebase(
-    () => (bId ? doc(firestore, "businesses", bId) : null),
+    () => (bId ? doc(firestore, "publicBusinesses", bId) : null),
     [firestore, bId]
   );
   const { data: business } = useDoc<any>(businessRef);
 
-  if (isLoading) {
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadVerifiedMembership() {
+      if (!id || !bId) {
+        setIsVerifyingMember(false);
+        return;
+      }
+
+      if (isUserLoading) return;
+
+      if (!user) {
+        setIsVerifyingMember(false);
+        setAuthError("Authentication required to view your membership card.");
+        return;
+      }
+
+      setIsVerifyingMember(true);
+      setAuthError(null);
+
+      try {
+        const idToken = await user.getIdToken();
+        const res = await getVerifiedLoyaltyMembershipAction({
+          businessId: bId,
+          membershipId: id,
+          idToken,
+        });
+
+        if (cancelled) return;
+
+        if (res.success && res.member) {
+          setMember(res.member);
+        } else {
+          setAuthError(res.error || "Unable to verify membership ownership.");
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          setAuthError(err.message || "Failed to load membership.");
+        }
+      } finally {
+        if (!cancelled) {
+          setIsVerifyingMember(false);
+        }
+      }
+    }
+
+    loadVerifiedMembership();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isUserLoading, id, bId]);
+
+  if (isUserLoading || isVerifyingMember) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50">
         <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
+      </div>
+    );
+  }
+
+  if (authError || !member) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-6 text-center">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 space-y-5">
+          <div className="h-14 w-14 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto text-amber-600">
+            <Lock className="h-7 w-7" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-xl font-bold text-slate-900">Member Verification Required</h1>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              {authError || "To protect your personal reward balance, digital membership cards are accessible only to verified account holders."}
+            </p>
+          </div>
+          <div className="pt-2 flex flex-col gap-2">
+            <Button asChild className="w-full h-11 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-semibold">
+              <Link href={bId ? `/loyalty/join/${bId}` : "/"}>
+                Return to Member Portal
+              </Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full h-11 border-slate-200 rounded-xl text-xs font-semibold text-slate-700">
+              <Link href="/">Site Home</Link>
+            </Button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -58,7 +139,7 @@ function SuccessContent() {
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden text-left">
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden text-left shadow-sm">
           <div className="p-6 bg-slate-900 text-white relative">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-2 min-w-0">

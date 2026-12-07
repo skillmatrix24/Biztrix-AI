@@ -41,6 +41,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { resolvePortalCustomerBusinessAction } from "@/app/actions/customer-portal-actions";
 
 export default function SolarCustomerDashboard() {
   const firestore = useFirestore();
@@ -67,21 +68,29 @@ export default function SolarCustomerDashboard() {
 
   useEffect(() => {
     async function resolveIdentity() {
-      if (!customerPhone) return;
+      if (!user) return;
       setIsIdentityLoading(true);
       try {
-        const businessesSnap = await getDocs(collection(firestore, "businesses"));
-        for (const bizDoc of businessesSnap.docs) {
+        const idToken = await user.getIdToken();
+        const res = await resolvePortalCustomerBusinessAction({
+          idToken,
+          preferredBusinessId: bIdFromUrl,
+        });
+
+        if (res.success && res.businessId && res.customer) {
+          setBusinessId(res.businessId);
+          setCustomer(res.customer);
+        } else if (bIdFromUrl && customerPhone) {
+          // Direct tenant lookup fallback if bId is provided
           const custQuery = query(
-            collection(firestore, "businesses", bizDoc.id, "customers"),
+            collection(firestore, "businesses", bIdFromUrl, "customers"),
             where("phone", "==", customerPhone),
             limit(1)
           );
           const custSnap = await getDocs(custQuery);
           if (!custSnap.empty) {
-            setBusinessId(bizDoc.id);
+            setBusinessId(bIdFromUrl);
             setCustomer({ ...custSnap.docs[0].data(), id: custSnap.docs[0].id });
-            break;
           }
         }
       } catch (e) {
@@ -91,7 +100,7 @@ export default function SolarCustomerDashboard() {
       }
     }
     if (user && !isUserLoading) resolveIdentity();
-  }, [customerPhone, user, isUserLoading, firestore]);
+  }, [customerPhone, user, isUserLoading, firestore, bIdFromUrl]);
 
   const installationsQuery = useMemoFirebase(
     () =>
@@ -137,7 +146,7 @@ export default function SolarCustomerDashboard() {
   const { data: documents = [] } = useCollection<any>(docsQuery);
 
   const businessRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business } = useDoc<any>(businessRef);

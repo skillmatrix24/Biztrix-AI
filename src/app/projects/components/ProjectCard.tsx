@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, Globe, AlertCircle, CheckCircle2, User, Users } from "lucide-react";
+import { Clock, Globe, AlertCircle, CheckCircle2, User, Users, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Project } from "@/lib/mock-db";
@@ -19,9 +19,10 @@ interface ProjectCardProps {
   stats: { progress: number; total: number; completed?: number };
   onClick: () => void;
   businessUsers?: any[];
+  onDelete?: (e: React.MouseEvent, project: Project) => void;
 }
 
-export function ProjectCard({ project, stats, onClick, businessUsers = [] }: ProjectCardProps) {
+export function ProjectCard({ project, stats, onClick, businessUsers = [], onDelete }: ProjectCardProps) {
   const isOverdue = Boolean(
     project.deadline &&
     new Date(project.deadline) < new Date() &&
@@ -43,11 +44,18 @@ export function ProjectCard({ project, stats, onClick, businessUsers = [] }: Pro
   });
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
       className={cn(
-        "w-full text-left rounded-2xl border bg-white p-5 space-y-4 transition-all duration-200 relative shadow-xs hover:shadow-md group",
+        "w-full text-left rounded-2xl border bg-white p-5 space-y-4 transition-all duration-200 relative shadow-xs hover:shadow-md group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900",
         isOverdue ? "border-rose-400 ring-1 ring-rose-300/70" : "border-slate-300 hover:border-slate-400"
       )}
     >
@@ -77,12 +85,28 @@ export function ProjectCard({ project, stats, onClick, businessUsers = [] }: Pro
             </div>
           </div>
 
-          <Badge
-            variant="outline"
-            className={cn("text-xs font-semibold px-2 py-0.5 shrink-0 border", statusInfo.bg, statusInfo.color)}
-          >
-            {statusInfo.label}
-          </Badge>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Badge
+              variant="outline"
+              className={cn("text-xs font-semibold px-2 py-0.5 shrink-0 border", statusInfo.bg, statusInfo.color)}
+            >
+              {statusInfo.label}
+            </Badge>
+            {onDelete && (
+              <button
+                type="button"
+                title="Delete Project"
+                aria-label="Delete project"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(e, project);
+                }}
+                className="h-6 w-6 rounded-md flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -148,6 +172,6 @@ export function ProjectCard({ project, stats, onClick, businessUsers = [] }: Pro
           <span>{project.deadline || "No deadline"}</span>
         </div>
       </div>
-    </button>
+    </div>
   );
 }

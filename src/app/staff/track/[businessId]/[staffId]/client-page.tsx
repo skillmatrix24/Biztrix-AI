@@ -79,7 +79,7 @@ export default function StaffTrackPage(props: PageProps) {
       try {
         const [publicSnap, bizSnap] = await Promise.all([
           getDoc(doc(firestore, "businesses", businessId, "publicStaff", staffId)),
-          getDoc(doc(firestore, "businesses", businessId)),
+          getDoc(doc(firestore, "publicBusinesses", businessId)),
         ]);
 
         if (!cancelled) {

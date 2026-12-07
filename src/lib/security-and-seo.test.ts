@@ -92,33 +92,61 @@ test('resolveGeminiApiKey rejects placeholder keys', () => {
   }
 });
 
-test('firestore.rules enforces hardened multi-tenant invariants without global bypass', () => {
+test('[STATIC AST] firestore.rules enforces hardened multi-tenant invariants without global wildcard or credential leakage', () => {
   const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
-  // Global bypass must NOT exist
+  // 1. Global bypass must NOT exist
   assert.equal(
     /match\s+\/\{allPaths=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+true;/m.test(rules),
     false,
     'Global allow read, write: if true bypass must be removed'
   );
 
-  // Global wildcard must be restricted to platform owner
+  // 2. Global wildcard override (even for platform owner) must be REMOVED to prevent browser SDK escalation
   assert.equal(
     /match\s+\/\{allPaths=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+isPlatformOwner\(\);/m.test(rules),
-    true
+    false,
+    'Top-level wildcard match /{allPaths=**} must be completely removed'
   );
 
-  // privateConfig must be completely denied to clients
+  // 3. privateConfig must be completely denied to browser clients at both root and business scope
   assert.equal(
-    /match\s+\/privateConfig\/\{docId\}\s*\{\s*allow\s+read,\s*write:\s*if\s+false;/m.test(rules),
-    true
+    /match\s+\/privateConfig\/\{document=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+false;/m.test(rules),
+    true,
+    'privateConfig must deny read and write to all browser clients'
   );
 
-  // /users must require authentication and prohibit open allow read/create: if true
+  // 4. /users must require authentication and prohibit open allow read/create: if true
   assert.equal(/match\s+\/users\/\{userId\}\s*\{[^}]*allow\s+read:\s*if\s+true;/m.test(rules), false);
   assert.equal(/match\s+\/users\/\{userId\}\s*\{[^}]*allow\s+create:\s*if\s+true;/m.test(rules), false);
 
-  // /system/config must allow read (branding) while /system/{document=**} stays owner-only
-  assert.equal(/match\s+\/system\/config\/\{document=\*\*\}\s*\{[^}]*allow\s+read:\s*if\s+true;/m.test(rules), true);
+  // 5. System config public read is strictly confined to branding; retention is server-only
+  assert.equal(
+    /match\s+\/system\/config\/branding\/\{docId\}\s*\{[^}]*allow\s+read:\s*if\s+true;/m.test(rules),
+    true,
+    'Public branding config read must be allowed'
+  );
+  assert.equal(
+    /match\s+\/system\/config\/\{document=\*\*\}\s*\{[^}]*allow\s+read:\s*if\s+true;/m.test(rules),
+    false,
+    'Broad system config allow read: if true must be removed'
+  );
+  assert.equal(
+    /match\s+\/system\/config\/retention\/\{document=\*\*\}\s*\{[^}]*allow\s+read,\s*write:\s*if\s+false;/m.test(rules),
+    true,
+    'Retention policy must be blocked from browser access'
+  );
+
+  // 6. Sanitized public projection is readable; direct private business reads require authentication
+  assert.equal(
+    /match\s+\/publicBusinesses\/\{businessId\}\s*\{[^}]*allow\s+read:\s*if\s+true;[^}]*allow\s+write:\s*if\s+false;/m.test(rules),
+    true,
+    'publicBusinesses projection must allow public read and deny browser write'
+  );
+  assert.equal(
+    /match\s+\/businesses\/\{businessId\}\s*\{[^}]*allow\s+get:\s*if\s+isBusinessMember\(businessId\)\s*\|\|\s*isPlatformOwner\(\);/m.test(rules),
+    true,
+    'businesses/{businessId} single get must require membership or platform owner'
+  );
 });

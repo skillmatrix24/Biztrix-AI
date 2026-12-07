@@ -6,6 +6,10 @@
  */
 
 import { initializeFirebase } from '@/firebase';
+import { initializeAdmin } from '@/firebase/admin';
+import { FieldValue } from 'firebase-admin/firestore';
+import { verifyPlatformOwnerToken } from '@/app/actions/cleanup-actions';
+import { syncPublicBusinessProjection, getPublicBusinessProjection } from '@/lib/public-business';
 import { 
   collection, 
   doc, 
@@ -42,7 +46,24 @@ export type MigrationReport = {
  * Executes the P0 Stage 2A Migration Protocol.
  * RULE: Copy only. Do NOT delete legacy data.
  */
-export async function runCredentialMigration(): Promise<MigrationReport> {
+export async function runCredentialMigration(idToken?: string): Promise<MigrationReport & { error?: string }> {
+  if (!idToken) {
+    return {
+      whatsapp: { found: 0, migrated: 0, alreadyMigrated: 0, skipped: 0, failed: 0 },
+      payments: { found: 0, migrated: 0, alreadyMigrated: 0, skipped: 0, failed: 0 },
+      success: false,
+      error: 'UNAUTHORIZED: Platform Owner ID token required',
+    };
+  }
+  const auth = await verifyPlatformOwnerToken(idToken);
+  if (!auth.authorized) {
+    return {
+      whatsapp: { found: 0, migrated: 0, alreadyMigrated: 0, skipped: 0, failed: 0 },
+      payments: { found: 0, migrated: 0, alreadyMigrated: 0, skipped: 0, failed: 0 },
+      success: false,
+      error: auth.error,
+    };
+  }
   const { firestore } = initializeFirebase();
   const report: MigrationReport = {
     whatsapp: { found: 0, migrated: 0, alreadyMigrated: 0, skipped: 0, failed: 0 },
@@ -83,7 +104,7 @@ export async function runCredentialMigration(): Promise<MigrationReport> {
         report.whatsapp.skipped++;
       }
 
-      // --- PAYMENTS MIGRATION ---
+      // --- PAYMENTS MIGRATION (apiSecret & webhookSecret) ---
       const gatewaysRef = collection(firestore, 'businesses', businessId, 'paymentGatewayConfigs');
       const gatewaysSnap = await getDocs(gatewaysRef);
       
@@ -97,15 +118,22 @@ export async function runCredentialMigration(): Promise<MigrationReport> {
         for (const gwDoc of gatewaysSnap.docs) {
           const gwId = gwDoc.id;
           const gwData = gwDoc.data();
-          const legacySecret = gwData.apiSecret;
+          const legacyApiSecret = gwData.apiSecret;
+          const legacyWebhookSecret = gwData.webhookSecret;
 
-          if (legacySecret) {
+          if (legacyApiSecret || legacyWebhookSecret) {
             report.payments.found++;
-            if (privateData[gwId]?.apiSecret === legacySecret) {
+            const existingEntry = privateData[gwId] || {};
+            const apiMigrated = !legacyApiSecret || existingEntry.apiSecret === legacyApiSecret;
+            const webhookMigrated = !legacyWebhookSecret || existingEntry.webhookSecret === legacyWebhookSecret;
+
+            if (apiMigrated && webhookMigrated) {
               report.payments.alreadyMigrated++;
             } else {
-              newPrivateData[gwId] = { 
-                apiSecret: legacySecret,
+              newPrivateData[gwId] = {
+                ...existingEntry,
+                ...(legacyApiSecret ? { apiSecret: legacyApiSecret } : {}),
+                ...(legacyWebhookSecret ? { webhookSecret: legacyWebhookSecret } : {}),
                 migratedAt: new Date().toISOString()
               };
               needsUpdate = true;
@@ -122,10 +150,17 @@ export async function runCredentialMigration(): Promise<MigrationReport> {
               migrationSource: 'businesses/{id}/paymentGatewayConfigs/*'
             }, { merge: true });
           } catch (e) {
-    console.error(e);
+            console.error(e);
             report.payments.failed += (report.payments.found - report.payments.alreadyMigrated);
           }
         }
+      }
+
+      // Sync public projection in background
+      try {
+        await syncPublicBusinessProjection(businessId);
+      } catch (projErr) {
+        console.warn(`[runCredentialMigration] projection sync warning for ${businessId}:`, projErr);
       }
     }
 
@@ -140,8 +175,16 @@ export async function runCredentialMigration(): Promise<MigrationReport> {
 /**
  * Executes the P0 Stage 4B Purge Protocol.
  * RULE: Delete legacy fields ONLY if private counterparts are verified.
+ * Purges both whatsappApiConfig.accessToken AND paymentGatewayConfigs (apiSecret + webhookSecret).
  */
-export async function runCredentialPurge() {
+export async function runCredentialPurge(idToken?: string) {
+  if (!idToken) {
+    return { whatsapp: 0, payments: 0, success: false, error: 'UNAUTHORIZED: Platform Owner ID token required' };
+  }
+  const auth = await verifyPlatformOwnerToken(idToken);
+  if (!auth.authorized) {
+    return { whatsapp: 0, payments: 0, success: false, error: auth.error };
+  }
   const { firestore } = initializeFirebase();
   const report = { whatsapp: 0, payments: 0, success: false };
 
@@ -160,13 +203,14 @@ export async function runCredentialPurge() {
         if (privateSnap.exists() && privateSnap.data().accessToken) {
           const bizRef = doc(firestore, 'businesses', businessId);
           await updateDoc(bizRef, {
-            'whatsappApiConfig.accessToken': deleteField()
+            'whatsappApiConfig.accessToken': deleteField(),
+            'whatsappApiConfig.hasToken': true
           });
           report.whatsapp++;
         }
       }
 
-      // 2. Payments Purge
+      // 2. Payments Purge (apiSecret & webhookSecret)
       const gatewaysRef = collection(firestore, 'businesses', businessId, 'paymentGatewayConfigs');
       const gatewaysSnap = await getDocs(gatewaysRef);
       
@@ -179,12 +223,19 @@ export async function runCredentialPurge() {
           for (const gwDoc of gatewaysSnap.docs) {
             const gwId = gwDoc.id;
             const gwData = gwDoc.data();
+            const gwPriv = privateData[gwId] || {};
             
-            if (gwData.apiSecret && privateData[gwId]?.apiSecret) {
+            const updates: Record<string, any> = {};
+            if (gwData.apiSecret && gwPriv.apiSecret) {
+              updates.apiSecret = deleteField();
+            }
+            if (gwData.webhookSecret && gwPriv.webhookSecret) {
+              updates.webhookSecret = deleteField();
+            }
+
+            if (Object.keys(updates).length > 0) {
               const gwRef = doc(firestore, 'businesses', businessId, 'paymentGatewayConfigs', gwId);
-              await updateDoc(gwRef, {
-                apiSecret: deleteField()
-              });
+              await updateDoc(gwRef, updates);
               report.payments++;
             }
           }
@@ -199,55 +250,291 @@ export async function runCredentialPurge() {
 }
 
 /**
+ * Idempotent Server Action for dry-run inspection and live credential remediation.
+ * Strictly enforces Platform Owner authorization for mutations.
+ * Never logs or prints actual credential values.
+ */
+export async function executeComprehensiveMigrationAndPurgeAction(options?: {
+  idToken?: string;
+  dryRun?: boolean;
+  businessId?: string;
+}): Promise<{
+  success: boolean;
+  dryRun: boolean;
+  scannedBusinesses: number;
+  whatsapp: { found: number; migrated: number; purged: number; alreadyMigrated: number };
+  payments: { found: number; migrated: number; purged: number; alreadyMigrated: number };
+  publicProjectionsSynced: number;
+  tenantDetails?: Array<{
+    businessId: string;
+    hasLegacyWhatsApp: boolean;
+    hasPrivateWhatsApp: boolean;
+    hasLegacyGateways: boolean;
+    hasPrivateGateways: boolean;
+    publicProjectionExists: boolean;
+  }>;
+  error?: string;
+}> {
+  const dryRun = options?.dryRun ?? true;
+
+  // Enforce Platform Owner authorization for live mutations
+  if (!dryRun) {
+    if (!options?.idToken) {
+      return {
+        success: false,
+        dryRun,
+        scannedBusinesses: 0,
+        whatsapp: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+        payments: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+        publicProjectionsSynced: 0,
+        error: 'UNAUTHORIZED: Platform Owner ID token required for live credential migration/purge',
+      };
+    }
+    const auth = await verifyPlatformOwnerToken(options.idToken);
+    if (!auth.authorized) {
+      return {
+        success: false,
+        dryRun,
+        scannedBusinesses: 0,
+        whatsapp: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+        payments: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+        publicProjectionsSynced: 0,
+        error: auth.error || 'FORBIDDEN: Platform Owner privilege required',
+      };
+    }
+  }
+
+  const { db } = initializeAdmin();
+
+  const summary = {
+    success: false,
+    dryRun,
+    scannedBusinesses: 0,
+    whatsapp: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+    payments: { found: 0, migrated: 0, purged: 0, alreadyMigrated: 0 },
+    publicProjectionsSynced: 0,
+    tenantDetails: [] as Array<{
+      businessId: string;
+      hasLegacyWhatsApp: boolean;
+      hasPrivateWhatsApp: boolean;
+      hasLegacyGateways: boolean;
+      hasPrivateGateways: boolean;
+      publicProjectionExists: boolean;
+    }>,
+  };
+
+  try {
+    // Tenant-scoped lookup if specific businessId is requested, else batch inspection
+    let bizDocs: FirebaseFirestore.DocumentSnapshot[] = [];
+    if (options?.businessId) {
+      const singleDoc = await db.collection('businesses').doc(options.businessId).get();
+      if (singleDoc.exists) bizDocs = [singleDoc];
+    } else {
+      const snap = await db.collection('businesses').get();
+      bizDocs = snap.docs;
+    }
+
+    summary.scannedBusinesses = bizDocs.length;
+
+    for (const bizDoc of bizDocs) {
+      const bId = bizDoc.id;
+      const bData = bizDoc.data() || {};
+
+      let tenantHasLegacyWA = false;
+      let tenantHasPrivateWA = false;
+      let tenantHasLegacyGW = false;
+      let tenantHasPrivateGW = false;
+      let tenantHasPubProj = false;
+
+      // 1. WhatsApp migration & purge inspection
+      const waToken = bData?.whatsappApiConfig?.accessToken;
+      if (waToken && typeof waToken === 'string' && waToken.trim()) {
+        tenantHasLegacyWA = true;
+        summary.whatsapp.found++;
+        const privWaRef = db.collection('businesses').doc(bId).collection('privateConfig').doc('whatsapp');
+        const privWaSnap = await privWaRef.get();
+
+        if (privWaSnap.exists && privWaSnap.data()?.accessToken === waToken) {
+          tenantHasPrivateWA = true;
+          summary.whatsapp.alreadyMigrated++;
+        } else {
+          if (!dryRun) {
+            await privWaRef.set({
+              accessToken: waToken,
+              updatedAt: new Date().toISOString(),
+              migratedAt: new Date().toISOString()
+            }, { merge: true });
+          }
+          summary.whatsapp.migrated++;
+        }
+
+        if (!dryRun) {
+          await bizDoc.ref.update({
+            'whatsappApiConfig.accessToken': FieldValue.delete(),
+            'whatsappApiConfig.hasToken': true
+          });
+          summary.whatsapp.purged++;
+        }
+      } else {
+        // Check if already in private config
+        const privWaRef = db.collection('businesses').doc(bId).collection('privateConfig').doc('whatsapp');
+        const privWaSnap = await privWaRef.get();
+        if (privWaSnap.exists && privWaSnap.data()?.accessToken) {
+          tenantHasPrivateWA = true;
+        }
+      }
+
+      // 2. Gateway apiSecret and webhookSecret migration & purge inspection
+      const gwSnaps = await db.collection('businesses').doc(bId).collection('paymentGatewayConfigs').get();
+      if (!gwSnaps.empty) {
+        const privGwRef = db.collection('businesses').doc(bId).collection('privateConfig').doc('gateways');
+        const privGwSnap = await privGwRef.get();
+        const privGwData = privGwSnap.exists ? privGwSnap.data() || {} : {};
+        if (privGwSnap.exists && Object.keys(privGwData).length > 0) {
+          tenantHasPrivateGW = true;
+        }
+
+        let hasNewData = false;
+        const newPrivateEntry: Record<string, any> = { ...privGwData };
+
+        for (const gDoc of gwSnaps.docs) {
+          const gId = gDoc.id;
+          const gData = gDoc.data();
+          const apiSec = gData?.apiSecret;
+          const webSec = gData?.webhookSecret;
+
+          if (apiSec || webSec) {
+            tenantHasLegacyGW = true;
+            summary.payments.found++;
+            const existing = privGwData[gId] || {};
+            const isApiDone = !apiSec || existing.apiSecret === apiSec;
+            const isWebDone = !webSec || existing.webhookSecret === webSec;
+
+            if (isApiDone && isWebDone) {
+              summary.payments.alreadyMigrated++;
+            } else {
+              newPrivateEntry[gId] = {
+                ...existing,
+                ...(apiSec ? { apiSecret: apiSec } : {}),
+                ...(webSec ? { webhookSecret: webSec } : {}),
+                migratedAt: new Date().toISOString()
+              };
+              hasNewData = true;
+              summary.payments.migrated++;
+            }
+
+            if (!dryRun) {
+              const deletes: Record<string, any> = {};
+              if (apiSec) deletes.apiSecret = FieldValue.delete();
+              if (webSec) deletes.webhookSecret = FieldValue.delete();
+              if (Object.keys(deletes).length > 0) {
+                await gDoc.ref.update(deletes);
+                summary.payments.purged++;
+              }
+            }
+          }
+        }
+
+        if (hasNewData && !dryRun) {
+          await privGwRef.set(newPrivateEntry, { merge: true });
+        }
+      }
+
+      // 3. PublicBusinesses projection inspection
+      const pubProjSnap = await db.collection('publicBusinesses').doc(bId).get();
+      if (pubProjSnap.exists) {
+        tenantHasPubProj = true;
+        summary.publicProjectionsSynced++;
+      } else if (!dryRun) {
+        const syncRes = await syncPublicBusinessProjection(bId);
+        if (syncRes.success) {
+          tenantHasPubProj = true;
+          summary.publicProjectionsSynced++;
+        }
+      }
+
+      summary.tenantDetails.push({
+        businessId: bId,
+        hasLegacyWhatsApp: tenantHasLegacyWA,
+        hasPrivateWhatsApp: tenantHasPrivateWA,
+        hasLegacyGateways: tenantHasLegacyGW,
+        hasPrivateGateways: tenantHasPrivateGW,
+        publicProjectionExists: tenantHasPubProj,
+      });
+    }
+
+    summary.success = true;
+    return summary;
+  } catch (err: any) {
+    console.error('[executeComprehensiveMigrationAndPurgeAction] Failure:', err?.message || 'Unknown error');
+    return { ...summary, error: err.message || 'Migration failure' };
+  }
+}
+
+/**
  * PRIVILEGED METADATA RESOLVERS (Phase 16)
  * Returns non-secret business info for public pages when rules block direct read.
  */
 export async function getPublicBusinessNode(businessId: string) {
-  const { firestore } = initializeFirebase();
-  const bizRef = doc(firestore, 'businesses', businessId);
-  const webRef = doc(firestore, 'businesses', businessId, 'websites', 'main');
-  const [snap, webSnap] = await Promise.all([getDoc(bizRef), getDoc(webRef)]);
-  if (!snap.exists()) return null;
-  const data = snap.data();
-  const webData = webSnap.exists() ? webSnap.data() : {};
-  return {
-    id: snap.id,
-    name: webData.storeName || data.name,
-    businessName: data.name,
-    address: webData.storeAddress || data.address || '',
-    phone: webData.contactPhone || data.phone || '',
-    email: webData.contactEmail || data.email || '',
-    status: data.status,
-    websiteStatus: webData.status || null,
-    currency: data.currency,
-    logoUrl: webData.logoUrl || data.logoUrl || '',
-    faviconUrl: webData.faviconUrl || data.faviconUrl || '',
-    activeAddonIds: data.activeAddonIds || [],
-    trialEndDate: data.trialEndDate ? data.trialEndDate.toDate().toISOString() : null,
-    gstMode: data.gstMode || 'exclusive',
-    defaultGstRate: data.defaultGstRate || 18,
-    cardConfig: data.cardConfig,
-    offerGroups: data.offerGroups || [],
-    slug: webData.slug || data.slug || null,
-    websiteConfig: webSnap.exists()
-      ? {
-          storeName: webData.storeName || data.name || '',
-          primaryColor: webData.primaryColor || '#0C83B3',
-          uiStyle: webData.uiStyle || 'modern',
-          whatsappOrderEnabled: webData.whatsappOrderEnabled ?? true,
-          codEnabled: webData.codEnabled ?? true,
-          showDiscount: webData.showDiscount ?? true,
-          logoUrl: webData.logoUrl || data.logoUrl || '',
-          faviconUrl: webData.faviconUrl || data.faviconUrl || '',
-          contactPhone: webData.contactPhone || data.phone || '',
-          contactEmail: webData.contactEmail || data.email || '',
-          storeAddress: webData.storeAddress || data.address || '',
-          seoDescription: webData.seoDescription || '',
-          sections: Array.isArray(webData.sections) ? webData.sections : null,
-          status: webData.status || null,
-        }
-      : null,
-  };
+  if (!businessId || typeof businessId !== 'string') return null;
+  const cleanId = businessId.trim();
+
+  try {
+    const { db } = initializeAdmin();
+    const bizRef = db.collection('businesses').doc(cleanId);
+    const webRef = db.collection('businesses').doc(cleanId).collection('websites').doc('main');
+
+    const [snap, webSnap] = await Promise.all([bizRef.get(), webRef.get()]);
+    if (!snap.exists) return null;
+
+    const data = snap.data() || {};
+    const webData = webSnap.exists ? webSnap.data() || {} : {};
+
+    // Auto-sync publicBusinesses projection
+    syncPublicBusinessProjection(cleanId).catch((err) => {
+      console.warn('[getPublicBusinessNode] background projection sync warning:', err);
+    });
+
+    return {
+      id: snap.id,
+      name: webData.storeName || data.name || 'Store',
+      businessName: data.name || 'Business',
+      address: webData.storeAddress || data.publicAddress || data.address || '',
+      phone: webData.contactPhone || data.publicPhone || '',
+      email: webData.contactEmail || data.publicEmail || '',
+      status: data.status || 'trial',
+      websiteStatus: webData.status || null,
+      currency: data.currency || 'INR',
+      logoUrl: webData.logoUrl || data.logoUrl || '',
+      faviconUrl: webData.faviconUrl || data.faviconUrl || '',
+      gstMode: data.gstMode || 'exclusive',
+      defaultGstRate: typeof data.defaultGstRate === 'number' ? data.defaultGstRate : 18,
+      cardConfig: data.cardConfig,
+      offerGroups: data.offerGroups || [],
+      slug: webData.slug || data.slug || null,
+      websiteConfig: webSnap.exists
+        ? {
+            storeName: webData.storeName || data.name || '',
+            primaryColor: webData.primaryColor || '#0C83B3',
+            uiStyle: webData.uiStyle || 'modern',
+            whatsappOrderEnabled: webData.whatsappOrderEnabled ?? true,
+            codEnabled: webData.codEnabled ?? true,
+            showDiscount: webData.showDiscount ?? true,
+            logoUrl: webData.logoUrl || data.logoUrl || '',
+            faviconUrl: webData.faviconUrl || data.faviconUrl || '',
+            contactPhone: webData.contactPhone || data.publicPhone || '',
+            contactEmail: webData.contactEmail || data.publicEmail || '',
+            storeAddress: webData.storeAddress || data.publicAddress || data.address || '',
+            seoDescription: webData.seoDescription || '',
+            sections: Array.isArray(webData.sections) ? webData.sections : null,
+            status: webData.status || null,
+          }
+        : null,
+    };
+  } catch (err: any) {
+    console.error(`[getPublicBusinessNode] Error fetching public node for ${cleanId}:`, err);
+    return null;
+  }
 }
 
 /**
@@ -258,28 +545,34 @@ export async function getBusinessIdBySlug(slug: string): Promise<string | null> 
   const cleanSlug = String(slug || '').toLowerCase().trim();
   if (!cleanSlug) return null;
 
-  const { firestore } = initializeFirebase();
-  const q = query(
-    collection(firestore, 'businesses'),
-    where('slug', '==', cleanSlug),
-    limit(1)
-  );
-  const snap = await getDocs(q);
-  if (!snap.empty) return snap.docs[0].id;
-
-  // Fallback: resolve from businesses/{businessId}/websites/main if slug was saved in Store Builder
   try {
-    const { restQueryCollection } = await import('@/firebase/firestore-rest');
-    const webDocs = await restQueryCollection('', 'websites', {
-      allDescendants: true,
-      where: [{ field: 'slug', op: 'EQUAL', value: cleanSlug }],
-      limit: 1,
-    });
-    if (webDocs.length > 0 && webDocs[0].__path) {
-      return webDocs[0].__path.split('/')[1] || null;
+    const { db } = initializeAdmin();
+
+    // 1. Check sanitized publicBusinesses projection first (fast, public, multi-tenant safe)
+    const pubSnap = await db.collection('publicBusinesses')
+      .where('slug', '==', cleanSlug)
+      .limit(1)
+      .get();
+    if (!pubSnap.empty) return pubSnap.docs[0].id;
+
+    // 2. Fallback: check businesses collection via Admin SDK
+    const bizSnap = await db.collection('businesses')
+      .where('slug', '==', cleanSlug)
+      .limit(1)
+      .get();
+    if (!bizSnap.empty) return bizSnap.docs[0].id;
+
+    // 3. Fallback: resolve from websites collectionGroup via Admin SDK
+    const webSnap = await db.collectionGroup('websites')
+      .where('slug', '==', cleanSlug)
+      .limit(1)
+      .get();
+    if (!webSnap.empty) {
+      const pathParts = webSnap.docs[0].ref.path.split('/');
+      return pathParts[1] || null;
     }
   } catch (err) {
-    console.error('[getBusinessIdBySlug] websites fallback error:', err);
+    console.error('[getBusinessIdBySlug] lookup error:', err);
   }
 
   return null;

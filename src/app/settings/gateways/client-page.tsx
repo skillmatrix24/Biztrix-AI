@@ -55,6 +55,7 @@ import { doc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { listGatewayMetadata } from "@/app/actions/p0-migration";
+import { savePaymentGatewayConfigAction } from "@/app/actions/payment-actions";
 
 const GATEWAY_TYPES = [
   { id: "STRIPE", name: "Stripe", icon: Globe, color: "text-indigo-600" },
@@ -137,51 +138,53 @@ export default function PaymentGatewaysPage() {
     });
   };
 
+  const [isSaving, setIsSaving] = useState(false);
+
   const handleSave = async () => {
     if (!businessId || !formData.name || !business) return;
-    const configId = formData.id || `gw_${Date.now()}`;
-    const docRef = doc(
-      firestore,
-      "businesses",
-      businessId,
-      "paymentGatewayConfigs",
-      configId
-    );
+    if (!user) {
+      toast({
+        title: "Authentication Required",
+        description: "Please sign in to save payment gateways.",
+        variant: "destructive",
+      });
+      return;
+    }
 
-    const privateRef = doc(
-      firestore,
-      "businesses",
-      businessId,
-      "privateConfig",
-      "gateways"
-    );
-    setDocumentNonBlocking(
-      privateRef,
-      {
-        [configId]: { apiSecret: formData.apiSecret },
-      },
-      { merge: true }
-    );
-
-    const { apiSecret, ...publicData } = formData;
-
-    setDocumentNonBlocking(
-      docRef,
-      {
-        ...publicData,
-        id: configId,
+    setIsSaving(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await savePaymentGatewayConfigAction({
         businessId,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
+        idToken,
+        gateway: formData,
+      });
 
-    setIsAddOpen(false);
-    toast({
-      title: "Gateway Configured",
-      description: `${formData.name} is now ready for settlements.`,
-    });
-    fetchGateways();
+      if (!res.success) {
+        toast({
+          title: "Save Failed",
+          description: res.error || "Failed to configure payment gateway.",
+          variant: "destructive",
+        });
+        return;
+      }
+
+      setIsAddOpen(false);
+      toast({
+        title: "Gateway Configured",
+        description: `${formData.name} is now ready for settlements.`,
+      });
+      fetchGateways();
+    } catch (err: any) {
+      console.error("[handleSave] Error:", err);
+      toast({
+        title: "Save Error",
+        description: err.message || "Could not configure payment gateway.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const handleDelete = (id: string) => {

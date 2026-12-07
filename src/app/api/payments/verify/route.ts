@@ -284,7 +284,12 @@ export async function POST(request: Request) {
       });
     }
 
-    return NextResponse.json({ success: true, message: "Settlement complete" });
+    return NextResponse.json({
+      success: true,
+      message: "Settlement complete",
+      membershipId: transactionResult.membershipId,
+      cardNumber: transactionResult.cardNumber,
+    });
 
   } catch (error: any) {
     console.error("Critical Settlement Error:", error.message);

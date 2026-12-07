@@ -76,7 +76,7 @@ import Link from "next/link";
 import { ConfirmationResult } from "firebase/auth";
 import { useSearchParams, useRouter } from "next/navigation";
 import Script from "next/script";
-import { getPublicBusinessNode } from "@/app/actions/p0-migration";
+import { getPublicBusinessNode, getBusinessIdBySlug } from "@/app/actions/p0-migration";
 
 const THEME_STYLES: Record<string, string> = {
   blue: "bg-gradient-to-br from-blue-600 to-indigo-800",
@@ -160,13 +160,8 @@ function JoinContent({ businessId: paramId }: { businessId: string }) {
       try {
         let actualId = paramId;
         if (!paramId.startsWith("biz_")) {
-          const q = query(
-            collection(firestore, "businesses"),
-            where("slug", "==", paramId.toLowerCase()),
-            limit(1)
-          );
-          const snap = await getDocs(q);
-          if (!snap.empty) actualId = snap.docs[0].id;
+          const resolved = await getBusinessIdBySlug(paramId);
+          if (resolved) actualId = resolved;
         }
 
         setBusinessId(actualId);
@@ -179,7 +174,7 @@ function JoinContent({ businessId: paramId }: { businessId: string }) {
       }
     }
     resolveId();
-  }, [paramId, firestore]);
+  }, [paramId]);
 
   const configRef = useMemoFirebase(
     () =>
@@ -490,8 +485,7 @@ function JoinContent({ businessId: paramId }: { businessId: string }) {
           });
           const verifyResult = await verifyRes.json();
           if (verifyResult.success) {
-            const cleanPhone = formData.phone.replace(/\D/g, "").slice(-10);
-            const mId = `mem_c_${cleanPhone}`;
+            const mId = verifyResult.membershipId || `mem_c_${formData.phone.replace(/\D/g, "").slice(-10)}`;
             router.push(`/loyalty/success?id=${mId}&bId=${businessId}`);
           } else {
             toast({

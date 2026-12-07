@@ -15,17 +15,21 @@ service cloud.firestore {
       return isSignedIn() && (
         request.auth.uid == 'sEM5J1HuMCW8RbBTbvnJ5EwaDYA2' ||
         request.auth.uid == 'jA4htunMjSVcMBpRuzfSx8yooHC2' ||
-        request.auth.token.email == 'skillmatrix24@gmail.com' ||
-        request.auth.token.email == 'gw7infra@gmail.com'
+        ((request.auth.token.email == 'skillmatrix24@gmail.com' ||
+          request.auth.token.email == 'gw7infra@gmail.com') &&
+         request.auth.token.email_verified == true)
       );
     }
 
     /**
-     * GLOBAL MASTER OVERRIDE
-     * Provides ONLY the Platform Owner unrestricted access across all nodes.
+     * TOP-LEVEL SECURITY RULES
+     * Global master override match /{allPaths=**} has been REMOVED (Step 2B remediation).
+     * Platform administrative actions must execute via server-side Admin SDK.
      */
-    match /{allPaths=**} {
-      allow read, write: if isPlatformOwner();
+
+    // Top-level privateConfig denial (completely blocks browser SDK access)
+    match /privateConfig/{document=**} {
+      allow read, write: if false;
     }
 
     // --- SYSTEM & AUDIT RULES ---
@@ -39,19 +43,59 @@ service cloud.firestore {
       allow write: if isPlatformOwner();
     }
 
-    // Platform-wide public config (Branding, App Theme)
+    // Top-level marketing collections (Platform/Server Admin ingestion only)
+    match /marketingEvents/{id} {
+      allow read, write: if isPlatformOwner();
+    }
+    match /marketingSessions/{id} {
+      allow read, write: if isPlatformOwner();
+    }
+    match /marketingLeads/{id} {
+      allow read, write: if isPlatformOwner();
+    }
+    match /marketingConversions/{id} {
+      allow read, write: if isPlatformOwner();
+    }
+    match /marketingCampaigns/{id} {
+      allow read, write: if isPlatformOwner();
+    }
+
+    // Platform-wide retention & cleanup policy (Server-only via Admin SDK - inaccessible to ALL browser clients)
+    match /system/config/retention/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Platform-wide public branding config (App theme, public logo)
     match /system/config/branding/{docId} {
       allow read: if true;
       allow write: if isPlatformOwner();
     }
 
-    match /system/config/{document=**} {
+    // Public marketplace module catalog
+    match /system/config/marketplace/{moduleId} {
       allow read: if true;
       allow write: if isPlatformOwner();
     }
 
-    match /system/{document=**} {
+    // Plan limits configuration (Readable by authenticated users; writes strictly Platform Owner)
+    match /system/config/limits/{limitId} {
+      allow read: if isSignedIn();
+      allow write: if isPlatformOwner();
+    }
+
+    // Platform payment gateway credentials (Server-only via Admin SDK)
+    match /system/config/gateways/{gatewayId} {
+      allow read, write: if false;
+    }
+
+    // System audit & operation logs (Platform Owner only)
+    match /system/logs/{document=**} {
       allow read, write: if isPlatformOwner();
+    }
+
+    // System private integrations (Server-only via Admin SDK)
+    match /system/private/{document=**} {
+      allow read, write: if false;
     }
 
     // --- BUSINESS & USER HELPERS ---
@@ -186,15 +230,11 @@ service cloud.firestore {
           (request.auth.uid == userId &&
            request.resource.data.id == request.auth.uid &&
            request.resource.data.businessId is string &&
-           (
-             (request.auth.token.email != null && (
-               exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email)) ||
-               exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email.lower())) ||
-               exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) ||
-               exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
-             )) ||
-             (exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)) &&
-              request.resource.data.role != 'admin' && request.resource.data.role != 'owner')
+           request.auth.token.email != null && (
+             exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email)) ||
+             exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email.lower())) ||
+             exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) ||
+             exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
            ))
         )
       );
@@ -208,15 +248,11 @@ service cloud.firestore {
           // Invited staff member claiming their invite during login/signup
           (request.auth.uid == userId &&
            request.resource.data.businessId is string &&
-           (
-             (request.auth.token.email != null && (
-               exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email)) ||
-               exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email.lower())) ||
-               exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) ||
-               exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
-             )) ||
-             (exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)) &&
-              request.resource.data.role != 'admin' && request.resource.data.role != 'owner')
+           request.auth.token.email != null && (
+             exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email)) ||
+             exists(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)/invites/$(request.auth.token.email.lower())) ||
+             exists(/databases/$(database)/documents/invites/$(request.auth.token.email)) ||
+             exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
            )) ||
           // Business admin updating a staff member in their own business
           (resource.data.businessId != null &&
@@ -244,14 +280,25 @@ service cloud.firestore {
       allow create: if isSignedIn() && request.resource.data.recipientId is string;
     }
 
+    // --- SANITIZED PUBLIC BUSINESS PROJECTION (Storefront Safe) ---
+    // Contains strictly sanitized public metadata (name, address, phone, logo, currency, public theme).
+    // Private credentials, ownerId, GSTIN, PAN, WhatsApp tokens, and internal role configs are NEVER stored here.
+    match /publicBusinesses/{businessId} {
+      allow read: if true;
+      allow write: if false; // Writes strictly restricted to server-side Admin SDK / verified server actions
+    }
+
     // --- BUSINESS SCOPED RULES ---
 
     match /businesses/{businessId} {
-      // Public reading allowed for published storefronts, slug lookup, and public portals
-      allow read: if true;
+      // Prevent directory-wide scraping; allow list only for platform owners
+      allow list: if isPlatformOwner();
+      // Restrict single get strictly to authorized members or Platform Owner (NO unauthenticated read)
+      allow get: if isBusinessMember(businessId) || isPlatformOwner();
       allow create: if isSignedIn() && request.resource.data.ownerId == request.auth.uid;
       allow update: if isBusinessAdmin(businessId) || isPlatformOwner();
-      allow delete: if isPlatformOwner();
+      // Block direct client-side destructive purge (all deep purges must route through verified server action)
+      allow delete: if false;
 
       // STAFF INVITE MARKERS
       match /invites/{inviteEmail} {
@@ -315,8 +362,8 @@ service cloud.firestore {
         }
       }
 
-      // PRIVATE CONFIG (Credentials Node - Server Admin SDK only)
-      match /privateConfig/{docId} {
+      // PRIVATE CONFIG (Credentials Vault - Server Admin SDK only, completely blocked from browser SDK)
+      match /privateConfig/{document=**} {
         allow read, write: if false;
       }
 
@@ -381,12 +428,10 @@ service cloud.firestore {
         allow write: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
       match /feedback/{feedbackId} {
-        allow get, create: if true;
+        allow create: if true;
+        allow get: if isBusinessMember(businessId) || isPlatformOwner();
         allow list: if isBusinessMember(businessId) || isPlatformOwner();
-        allow update: if isBusinessMember(businessId) ||
-          isPlatformOwner() ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replies', 'updatedAt']);
-        allow delete: if isBusinessMember(businessId) || isPlatformOwner();
+        allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
       }
 
       match /quotations/{id} {
@@ -474,7 +519,36 @@ service cloud.firestore {
       }
 
       match /paymentGatewayConfigs/{configId} {
-        allow read: if true;
+        allow read, write: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      // MARKETING & CONVERSION ANALYTICS (Tenant Isolated)
+      match /marketingEvents/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
+        allow update, delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      match /marketingSessions/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
+        allow update, delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      match /marketingLeads/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow create, update: if isBusinessMember(businessId) || isPlatformOwner();
+        allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      match /marketingConversions/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
+        allow update, delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      match /marketingCampaigns/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
         allow write: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
 
@@ -564,10 +638,12 @@ service cloud.firestore {
 
       // MEMBERSHIPS & CUSTOMERS
       match /memberships/{memberId} {
-        allow read: if true;
+        allow read: if isBusinessMember(businessId) ||
+          (resource.data.customerId != null && isTargetCustomer(businessId, resource.data.customerId)) ||
+          isPlatformOwner();
         allow create, delete: if isBusinessMember(businessId) || isPlatformOwner();
         allow update: if isBusinessMember(businessId) ||
-          isTargetCustomer(businessId, resource.data.customerId) ||
+          (resource.data.customerId != null && isTargetCustomer(businessId, resource.data.customerId)) ||
           isPlatformOwner();
       }
 
@@ -610,7 +686,8 @@ service cloud.firestore {
 
       // SUPPORT TICKETS
       match /complaints/{ticketId} {
-        allow get, create: if true;
+        allow create: if true;
+        allow get: if isBusinessMember(businessId) || isPlatformOwner();
         allow list: if isBusinessMember(businessId) || isPlatformOwner();
         allow update: if isBusinessMember(businessId) ||
           isPlatformOwner() ||
@@ -618,8 +695,7 @@ service cloud.firestore {
         allow delete: if isBusinessMember(businessId) || isPlatformOwner();
 
         match /timeline/{logId} {
-          allow read, create: if true;
-          allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
+          allow read, create, update, delete: if isBusinessMember(businessId) || isPlatformOwner();
         }
       }
 
@@ -715,10 +791,10 @@ service cloud.firestore {
         allow delete: if isBusinessMember(businessId) || isPlatformOwner();
       }
 
-      // BUSINESS DEFAULT CATCH-ALL
-      match /{allPaths=**} {
-        allow read: if isBusinessMember(businessId) || isPlatformOwner();
-        allow write: if (isBusinessMember(businessId) && isStockValid()) || isPlatformOwner();
+      // BUSINESS DEFAULT CATCH-ALL (Excludes privateConfig)
+      match /{collectionName}/{document=**} {
+        allow read: if collectionName != 'privateConfig' && (isBusinessMember(businessId) || isPlatformOwner());
+        allow write: if collectionName != 'privateConfig' && (((isBusinessMember(businessId) && isStockValid()) || isPlatformOwner()));
       }
     }
   }

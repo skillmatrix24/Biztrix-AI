@@ -4,16 +4,32 @@ import { isPermissionDeniedError, restGetDoc } from '@/firebase/firestore-rest';
 export interface AuthTenantResult {
   authorized: boolean;
   uid?: string;
+  email?: string;
   businessId?: string;
   role?: string;
+  isPlatformOwner?: boolean;
   useRestFallback?: boolean;
   error?: string;
 }
 
+export const PLATFORM_OWNER_EMAILS = [
+  "skillmatrix24@gmail.com",
+  "gw7infra@gmail.com",
+];
+
+export const PLATFORM_OWNER_UIDS = [
+  "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2",
+  "jA4htunMjSVcMBpRuzfSx8yooHC2",
+];
+
 /**
- * Verifies Firebase ID token (when provided), fetches the user profile via Admin SDK
- * with automatic Firestore REST fallback when Admin ADC lacks IAM permissions,
- * and enforces tenant isolation + role permissions.
+ * Hardened Server-Side Authentication & Tenant Isolation Engine
+ * 
+ * 1. Requires valid Firebase ID token by default for protected operations.
+ * 2. Cryptographically verifies token via Firebase Admin SDK (never trusts client assertions).
+ * 3. Derives caller UID and email strictly from the verified token payload.
+ * 4. Strictly prevents caller UID forgery (rejects mismatch if client passes userId).
+ * 5. Enforces server-side tenant isolation and RBAC role validation.
  */
 export async function authenticateMerchantServer(options: {
   userId?: string;
@@ -21,36 +37,72 @@ export async function authenticateMerchantServer(options: {
   idToken?: string;
   allowedRoles?: string[];
   requireIdToken?: boolean;
+  checkRevoked?: boolean;
 }): Promise<AuthTenantResult> {
   const {
     userId,
     requestedBusinessId,
     idToken,
     allowedRoles = ['owner', 'admin', 'manager', 'staff'],
-    requireIdToken = false,
+    requireIdToken = true,
+    checkRevoked = false,
   } = options;
 
-  const { admin, db } = initializeAdmin();
-
-  if (requireIdToken && !idToken) {
+  if (requireIdToken && (!idToken || typeof idToken !== 'string' || !idToken.trim())) {
     return { authorized: false, error: 'AUTHENTICATION_TOKEN_REQUIRED' };
   }
 
-  let verifiedUid = userId;
+  const { admin, db } = initializeAdmin();
+
+  let verifiedUid: string | undefined = undefined;
+  let verifiedEmail: string | undefined = undefined;
+
   if (idToken) {
     try {
-      const decoded = await admin.auth().verifyIdToken(idToken);
+      const decoded = await admin.auth().verifyIdToken(idToken, checkRevoked);
+      
+      // Prevent client-supplied UID spoofing: if client passes userId, it MUST match token's uid
       if (userId && decoded.uid !== userId) {
         return { authorized: false, error: 'TOKEN_UID_MISMATCH' };
       }
+      
+      // Identity derived STRICTLY from verified token
       verifiedUid = decoded.uid;
+      verifiedEmail = decoded.email ? String(decoded.email).toLowerCase().trim() : undefined;
     } catch (e: any) {
+      const code = e?.code || '';
+      if (code === 'auth/id-token-expired') {
+        return { authorized: false, error: 'AUTH_TOKEN_EXPIRED' };
+      }
+      if (code === 'auth/id-token-revoked') {
+        return { authorized: false, error: 'AUTH_TOKEN_REVOKED' };
+      }
       return { authorized: false, error: `INVALID_AUTH_TOKEN: ${e?.message || 'Verification failed'}` };
     }
+  } else if (!requireIdToken) {
+    verifiedUid = userId;
   }
 
   if (!verifiedUid) {
     return { authorized: false, error: 'MISSING_AUTHENTICATION_CONTEXT' };
+  }
+
+  // Check Platform Owner privilege via verified credentials
+  const isPlatformOwner = Boolean(
+    (verifiedEmail && PLATFORM_OWNER_EMAILS.includes(verifiedEmail)) ||
+    (verifiedUid && PLATFORM_OWNER_UIDS.includes(verifiedUid))
+  );
+
+  if (isPlatformOwner) {
+    return {
+      authorized: true,
+      uid: verifiedUid,
+      email: verifiedEmail,
+      businessId: requestedBusinessId || 'platform_root',
+      role: 'owner',
+      isPlatformOwner: true,
+      useRestFallback: false,
+    };
   }
 
   let userData: Record<string, any> | undefined;
@@ -89,15 +141,19 @@ export async function authenticateMerchantServer(options: {
   }
 
   const role = String(userData?.role || 'staff').toLowerCase();
-  if (!allowedRoles.map((r) => r.toLowerCase()).includes(role)) {
+  const normalizedAllowedRoles = allowedRoles.map((r) => r.toLowerCase());
+  if (!normalizedAllowedRoles.includes(role)) {
     return { authorized: false, error: 'INSUFFICIENT_ROLE_PERMISSIONS' };
   }
 
   return {
     authorized: true,
     uid: verifiedUid,
+    email: verifiedEmail,
     businessId: userBusinessId,
     role,
+    isPlatformOwner: false,
     useRestFallback,
   };
 }
+

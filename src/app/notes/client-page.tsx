@@ -42,7 +42,8 @@ import {
   TrendingUp,
   Target as TargetIcon,
   ChevronDown,
-  Check
+  Check,
+  Download
 } from "lucide-react";
 import { PageHeader, KpiStatCard, SectionCard, EmptyStatePanel } from "@/components/ui/editorial";
 import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
@@ -325,6 +326,75 @@ export default function TaskManagerPage() {
     });
   }, [taskList, searchTerm, selectedProjectFilter]);
 
+  const handleExportTasksCSV = () => {
+    const listToExport = filteredTaskList.length > 0 ? filteredTaskList : taskList;
+    if (listToExport.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "No Data",
+        description: "There are no tasks to export.",
+      });
+      return;
+    }
+
+    const headers = [
+      "Task ID",
+      "Task Title",
+      "Status",
+      "Priority",
+      "Due Date",
+      "Project",
+      "Assigned To",
+      "Category",
+      "Repeat",
+      "Description"
+    ];
+
+    const escapeCsv = (val: any) => {
+      if (val === null || val === undefined) return '""';
+      const str = String(val).replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    const rows = listToExport.map((t) => {
+      const assigned = t.assignedName || (Array.isArray(t.assignedNames) ? t.assignedNames.join("; ") : "") || "Unassigned";
+      const statusLabel = t.status === "completed" ? "Done" : t.status === "in-progress" ? "Working" : "To Do";
+      const projectLabel = t.projectName || (t.projectId ? "Linked Project" : "Standalone");
+
+      return [
+        escapeCsv(t.id),
+        escapeCsv(t.title),
+        escapeCsv(statusLabel),
+        escapeCsv(t.priority || "medium"),
+        escapeCsv(t.dueDate || ""),
+        escapeCsv(projectLabel),
+        escapeCsv(assigned),
+        escapeCsv(t.category || (t as any).section || "General"),
+        escapeCsv(t.repeat || "none"),
+        escapeCsv(t.description || "")
+      ].join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+    const fileName = `tasks_export_${new Date().toISOString().split("T")[0]}.csv`;
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", fileName);
+    link.style.visibility = "hidden";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Tasks Exported",
+      description: `Downloaded ${listToExport.length} tasks to ${fileName}`,
+    });
+  };
+
   if (isProfileLoading || isTasksLoading) return <div className="flex items-center justify-center py-20"><Loader2 className="animate-spin text-primary" /></div>;
 
   return (
@@ -336,9 +406,20 @@ export default function TaskManagerPage() {
           description="Assign team tasks, monitor sprint progress, and resolve bottlenecks."
           icon={ListTodo}
           actions={
-            <Button onClick={() => setIsAddOpen(true)} className="bg-slate-900 hover:bg-slate-800 h-10 px-5 font-semibold text-xs rounded-xl text-white">
-              <Plus className="mr-2 h-4 w-4" /> New Task
-            </Button>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleExportTasksCSV}
+                className="h-10 px-3.5 rounded-xl border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs gap-1.5 shadow-xs"
+                title="Export tasks to CSV"
+              >
+                <Download className="h-4 w-4 text-slate-500" /> Export CSV
+              </Button>
+              <Button onClick={() => setIsAddOpen(true)} className="bg-slate-900 hover:bg-slate-800 h-10 px-5 font-semibold text-xs rounded-xl text-white">
+                <Plus className="mr-2 h-4 w-4" /> New Task
+              </Button>
+            </div>
           }
         />
 
@@ -468,7 +549,22 @@ export default function TaskManagerPage() {
           </TabsContent>
 
           <TabsContent value="list" className="m-0">
-            <SectionCard title="Task Registry" description="All team tasks ordered by creation date" bodyClassName="p-0">
+            <SectionCard
+              title="Task Registry"
+              description="All team tasks ordered by creation date"
+              bodyClassName="p-0"
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleExportTasksCSV}
+                  className="h-8 text-xs rounded-lg gap-1.5 border-slate-300"
+                >
+                  <Download className="h-3.5 w-3.5 text-slate-500" /> Export CSV
+                </Button>
+              }
+            >
               <div className="overflow-x-auto scrollbar-hide">
                 <Table className="min-w-[900px]">
                   <TableHeader>
@@ -863,11 +959,18 @@ function TaskItemCard({ task, onClick }: any) {
   }, [task.subtasks]);
 
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick();
+        }
+      }}
       className={cn(
-        "w-full text-left rounded-2xl border bg-white p-4 space-y-3.5 transition-all duration-200 shadow-xs hover:shadow-md group",
+        "w-full text-left rounded-2xl border bg-white p-4 space-y-3.5 transition-all duration-200 shadow-xs hover:shadow-md group cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900",
         isOverdue ? "border-rose-400 ring-1 ring-rose-300/70" : "border-slate-300 hover:border-slate-400"
       )}
     >
@@ -929,6 +1032,6 @@ function TaskItemCard({ task, onClick }: any) {
           <span>{task.dueDate || "ASAP"}</span>
         </div>
       </div>
-    </button>
+    </div>
   );
 }

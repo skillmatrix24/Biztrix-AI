@@ -44,6 +44,7 @@ import { RolesTab } from "./components/RolesTab";
 import { HardwareTab } from "./components/HardwareTab";
 import { MobileUiTab } from "./components/MobileUiTab";
 import { BannerTab } from "./components/BannerTab";
+import { saveGeneralBusinessSettingsAction } from "@/app/actions/settings-actions";
 
 function SettingsContent() {
   const firestore = useFirestore();
@@ -131,6 +132,28 @@ function SettingsContent() {
       ...data,
       updatedAt: new Date().toISOString(),
     });
+
+    const hasPublicFields = [
+      "name",
+      "address",
+      "phone",
+      "email",
+      "currency",
+      "logoUrl",
+      "faviconUrl",
+    ].some((k) => k in data);
+
+    if (hasPublicFields && businessId && currentUser) {
+      currentUser.getIdToken().then((idToken) => {
+        saveGeneralBusinessSettingsAction({
+          idToken,
+          businessId,
+          updates: data,
+        }).catch((err) => {
+          console.warn("[handleUpdateBusiness] Projection sync background warning:", err);
+        });
+      });
+    }
   };
 
   const handleGlobalSave = () => {

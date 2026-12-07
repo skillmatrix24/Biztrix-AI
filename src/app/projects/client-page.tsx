@@ -17,7 +17,9 @@ import {
   Sparkles, 
   Timer, 
   Loader2,
-  ShieldAlert
+  ShieldAlert,
+  Trash2,
+  Download
 } from "lucide-react";
 import { PageHeader, KpiStatCard, SectionCard, EmptyStatePanel } from "@/components/ui/editorial";
 import { Button } from "@/components/ui/button";
@@ -41,6 +43,16 @@ import {
   TableRow 
 } from "@/components/ui/table";
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Project, ProjectStatus, Task, Customer, Lead } from "@/lib/mock-db";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
@@ -53,7 +65,7 @@ import {
   useUser, 
   useDoc 
 } from "@/firebase";
-import { collection, query, where, orderBy, doc, serverTimestamp, limit } from "firebase/firestore";
+import { collection, query, where, orderBy, doc, serverTimestamp, limit, deleteDoc, getDocs } from "firebase/firestore";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
@@ -93,7 +105,7 @@ function ProjectsPageContent() {
   const { data: businessUsersData } = useCollection<any>(staffQuery);
   const businessUsers = businessUsersData || [];
 
-  const customersQuery = useMemoFirebase(() => businessId ? query(collection(firestore, 'businesses', businessId, 'customers'), limit(100)) : null, [firestore, businessId]);
+  const customersQuery = useMemoFirebase(() => businessId ? query(collection(firestore, 'businesses', businessId, 'customers'), limit(500)) : null, [firestore, businessId]);
   const { data: customersListData } = useCollection<Customer>(customersQuery);
   const customersList = customersListData || [];
 
@@ -106,6 +118,8 @@ function ProjectsPageContent() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [prefillLead, setPrefillLead] = useState<Lead | null>(null);
+  const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [isDeletingProject, setIsDeletingProject] = useState(false);
   const hydratedLeadRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -212,6 +226,117 @@ function ProjectsPageContent() {
     router.push(`/projects/${id}`);
   };
 
+  const handleConfirmDeleteProject = async () => {
+    if (!businessId || !projectToDelete) return;
+    setIsDeletingProject(true);
+    try {
+      // 1. Delete associated tasks
+      const tasksQ = query(
+        collection(firestore, 'businesses', businessId, 'tasks'),
+        where('projectId', '==', projectToDelete.id)
+      );
+      const taskSnaps = await getDocs(tasksQ);
+      const deletePromises = taskSnaps.docs.map((tDoc) => deleteDoc(tDoc.ref));
+      await Promise.all(deletePromises);
+
+      // 2. Delete project document
+      const projDocRef = doc(firestore, 'businesses', businessId, 'projects', projectToDelete.id);
+      await deleteDoc(projDocRef);
+
+      toast({
+        title: "Project Deleted",
+        description: `Project "${projectToDelete.title}" and its associated tasks have been removed.`,
+      });
+      setProjectToDelete(null);
+    } catch (err: any) {
+      console.error("Failed to delete project:", err);
+      toast({
+        variant: "destructive",
+        title: "Failed to Delete Project",
+        description: err.message || "Could not delete project.",
+      });
+    } finally {
+      setIsDeletingProject(false);
+    }
+  };
+
+  const handleExportProjectsCSV = () => {
+    const listToExport = filteredProjects.length > 0 ? filteredProjects : projects;
+    if (listToExport.length === 0) {
+      toast({
+        variant: "destructive",
+        title: "No Data",
+        description: "There are no projects to export.",
+      });
+      return;
+    }
+
+    const headers = [
+      "Project ID",
+      "Project Name",
+      "Client Name",
+      "Client Type",
+      "Status",
+      "Progress (%)",
+      "Completed Deliverables",
+      "Total Deliverables",
+      "Target Date",
+      "Assigned Team",
+      "Estimated Value",
+      "Description"
+    ];
+
+    const escapeCsv = (val: any) => {
+      if (val === null || val === undefined) return '""';
+      const str = String(val).replace(/"/g, '""');
+      return `"${str}"`;
+    };
+
+    const rows = listToExport.map((p) => {
+      const pStats = getProjectStats(p.id);
+      const teamNames = (p.team || [])
+        .map((memberId: string) => {
+          const u = businessUsers.find((usr: any) => usr.id === memberId);
+          return u?.name || u?.email || memberId;
+        })
+        .join("; ");
+
+      return [
+        escapeCsv(p.id),
+        escapeCsv(p.title),
+        escapeCsv(p.clientName || "Direct Client"),
+        escapeCsv(p.clientType || "customer"),
+        escapeCsv(p.status),
+        escapeCsv(pStats.progress),
+        escapeCsv(pStats.completed || 0),
+        escapeCsv(pStats.total),
+        escapeCsv(p.deadline || ""),
+        escapeCsv(teamNames),
+        escapeCsv((p as any).estimatedValue || ""),
+        escapeCsv(p.description || "")
+      ].join(",");
+    });
+
+    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\n");
+    const fileName = `projects_export_${new Date().toISOString().split("T")[0]}.csv`;
+
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.setAttribute("href", url);
+    link.setAttribute("download", fileName);
+    link.style.visibility = "hidden";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    toast({
+      title: "Projects Exported",
+      description: `Downloaded ${listToExport.length} projects to ${fileName}`,
+    });
+  };
+
   if (isProfileLoading || isProjectsLoading) return <div className="flex flex-col items-center justify-center py-20 opacity-60"><Loader2 className="h-8 w-8 animate-spin text-primary mb-3" /><p className="text-xs font-medium text-slate-600">Loading projects...</p></div>;
 
   return (
@@ -222,19 +347,30 @@ function ProjectsPageContent() {
         description="Coordinate client delivery, milestones, tasks, and team utilization."
         icon={Briefcase}
         actions={
-          <AddProjectDialog 
-            isOpen={isAddOpen} 
-            onOpenChange={(open) => {
-              setIsAddOpen(open);
-              if (!open) setPrefillLead(null);
-            }} 
-            onSubmit={handleAddProject} 
-            customersList={customersList} 
-            leadsList={leadsList} 
-            businessUsers={businessUsers} 
-            initialLead={prefillLead}
-            businessId={businessId}
-          />
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleExportProjectsCSV}
+              className="h-10 px-3.5 rounded-xl border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-xs gap-1.5 shadow-xs"
+              title="Export projects to CSV"
+            >
+              <Download className="h-4 w-4 text-slate-500" /> Export CSV
+            </Button>
+            <AddProjectDialog 
+              isOpen={isAddOpen} 
+              onOpenChange={(open) => {
+                setIsAddOpen(open);
+                if (!open) setPrefillLead(null);
+              }} 
+              onSubmit={handleAddProject} 
+              customersList={customersList} 
+              leadsList={leadsList} 
+              businessUsers={businessUsers} 
+              initialLead={prefillLead}
+              businessId={businessId}
+            />
+          </div>
         }
       />
 
@@ -308,6 +444,10 @@ function ProjectsPageContent() {
                             project={p}
                             stats={getProjectStats(p.id)}
                             onClick={() => handleNavigateToProject(p.id)}
+                            onDelete={(e, proj) => {
+                              e.stopPropagation();
+                              setProjectToDelete(proj);
+                            }}
                             businessUsers={businessUsers}
                           />
                         ))}
@@ -325,7 +465,22 @@ function ProjectsPageContent() {
             </TabsContent>
 
             <TabsContent value="list" className="mt-0 outline-none">
-              <SectionCard title="Project Registry" description="Click any project to manage milestones and deliverables" bodyClassName="p-0">
+              <SectionCard
+                title="Project Registry"
+                description="Click any project to manage milestones and deliverables"
+                bodyClassName="p-0"
+                action={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportProjectsCSV}
+                    className="h-8 text-xs rounded-lg gap-1.5 border-slate-300"
+                  >
+                    <Download className="h-3.5 w-3.5 text-slate-500" /> Export CSV
+                  </Button>
+                }
+              >
                 <div className="overflow-x-auto scrollbar-hide">
                   <Table className="min-w-[900px]">
                     <TableHeader>
@@ -334,13 +489,14 @@ function ProjectsPageContent() {
                         <TableHead className="text-xs font-bold text-slate-800 h-11">Client</TableHead>
                         <TableHead className="text-xs font-bold text-slate-800 text-center h-11">Status</TableHead>
                         <TableHead className="text-xs font-bold text-slate-800 text-center h-11">Progress</TableHead>
-                        <TableHead className="text-right pr-6 text-xs font-bold text-slate-800 h-11">Target Date</TableHead>
+                        <TableHead className="text-center text-xs font-bold text-slate-800 h-11">Target Date</TableHead>
+                        <TableHead className="text-right pr-6 text-xs font-bold text-slate-800 h-11">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {filteredProjects.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={5} className="p-8">
+                          <TableCell colSpan={6} className="p-8">
                             <EmptyStatePanel icon={Briefcase} title="No matching projects" description="Try another search query or launch a new project." />
                           </TableCell>
                         </TableRow>
@@ -369,7 +525,22 @@ function ProjectsPageContent() {
                                 <Progress value={projStats.progress} className="h-2 w-28 bg-slate-200" />
                               </div>
                             </TableCell>
-                            <TableCell className="pr-6 text-right text-xs font-mono font-semibold tabular-nums text-slate-700">{p.deadline || '-'}</TableCell>
+                            <TableCell className="text-center text-xs font-mono font-semibold tabular-nums text-slate-700">{p.deadline || '-'}</TableCell>
+                            <TableCell className="pr-6 text-right" onClick={(e) => e.stopPropagation()}>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setProjectToDelete(p);
+                                }}
+                                className="h-8 w-8 p-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                                title="Delete Project"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            </TableCell>
                           </TableRow>
                         );
                       })}
@@ -424,6 +595,49 @@ function ProjectsPageContent() {
           </SectionCard>
         </div>
       </div>
+
+      {/* Delete Project Confirmation Dialog */}
+      <AlertDialog open={Boolean(projectToDelete)} onOpenChange={(open) => !open && setProjectToDelete(null)}>
+        <AlertDialogContent className="rounded-2xl border-slate-200 max-w-md bg-white">
+          <AlertDialogHeader>
+            <div className="h-11 w-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mb-2 border border-rose-100">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Delete Project
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+              Are you sure you want to delete <strong className="text-slate-800 font-semibold">{projectToDelete?.title}</strong>? This will permanently delete the project record and its associated tasks. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isDeletingProject}
+              className="rounded-xl text-xs font-semibold"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmDeleteProject();
+              }}
+              disabled={isDeletingProject}
+              className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold gap-1.5"
+            >
+              {isDeletingProject ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Project
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
+import { getPublicProjectFinancialSummaryAction } from "@/app/actions/public-service-actions";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -128,17 +129,27 @@ export default function PublicProjectTrackingPage(props: {
   const { data: tasksData } = useCollection<any>(tasksQuery);
   const projectTasks = useMemo(() => tasksData || [], [tasksData]);
 
-  const transactionsQuery = useMemoFirebase(() => {
-    if (!businessId || !projectId) return null;
-    return query(
-      collection(firestore, "businesses", businessId, "cashbook"),
-      where("projectId", "==", projectId)
-    );
-  }, [firestore, businessId, projectId]);
-  const { data: projectTransactions } = useCollection<any>(transactionsQuery);
+  const [projectRevenue, setProjectRevenue] = useState(0);
+  const [creditTransactions, setCreditTransactions] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!businessId || !projectId || !project?.sharePublic) return;
+    let cancelled = false;
+    getPublicProjectFinancialSummaryAction({ businessId, projectId })
+      .then((res) => {
+        if (!cancelled && res.success) {
+          if (typeof res.revenue === "number") setProjectRevenue(res.revenue);
+          if (Array.isArray(res.creditTransactions)) setCreditTransactions(res.creditTransactions);
+        }
+      })
+      .catch((err) => console.error("Error loading project finances:", err));
+    return () => {
+      cancelled = true;
+    };
+  }, [businessId, projectId, project?.sharePublic]);
 
   const bizRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business } = useDoc<any>(bizRef);
@@ -148,9 +159,7 @@ export default function PublicProjectTrackingPage(props: {
   const [agreementChecked, setAgreementChecked] = useState(false);
 
   const finStats = useMemo(() => {
-    const revenue = (projectTransactions || [])
-      .filter((t: any) => t.type === "credit")
-      .reduce((sum: number, t: any) => sum + (parseFloat(t.amount) || 0), 0);
+    const revenue = projectRevenue;
     const baseValue = parseFloat(project?.estimatedValue) || 0;
     const addonsValue = (project?.addons || []).reduce(
       (sum: number, a: any) => sum + (parseFloat(a.price) || 0),
@@ -160,7 +169,7 @@ export default function PublicProjectTrackingPage(props: {
     const remainBalance = totalProjectValue - revenue;
 
     return { revenue, totalProjectValue, remainBalance, baseValue, addonsValue };
-  }, [projectTransactions, project]);
+  }, [projectRevenue, project]);
 
   const taskStats = useMemo(() => {
     const total = projectTasks.length;
@@ -281,9 +290,6 @@ export default function PublicProjectTrackingPage(props: {
       )}`
     : null;
 
-  const creditTransactions = (projectTransactions || []).filter(
-    (t: any) => t.type === "credit"
-  );
 
   return (
     <div className="min-h-screen bg-slate-50 font-body pb-20 overflow-x-hidden text-left">

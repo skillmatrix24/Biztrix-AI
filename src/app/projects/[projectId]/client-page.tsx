@@ -30,6 +30,7 @@ import {
   User,
   ShieldAlert,
   ListTodo,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -57,6 +58,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -73,7 +84,7 @@ import {
   addDocumentNonBlocking,
   useUser,
 } from "@/firebase";
-import { collection, doc, serverTimestamp, query, where, orderBy } from "firebase/firestore";
+import { collection, doc, serverTimestamp, query, where, orderBy, deleteDoc, getDocs } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -203,6 +214,40 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
 
   const [activeReplyId, setActiveReplyId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!businessId || !projectId) return;
+    setIsDeleting(true);
+    try {
+      // 1. Delete associated tasks
+      const tasksQ = query(
+        collection(firestore, "businesses", businessId, "tasks"),
+        where("projectId", "==", projectId)
+      );
+      const taskSnaps = await getDocs(tasksQ);
+      const deletePromises = taskSnaps.docs.map((tDoc) => deleteDoc(tDoc.ref));
+      await Promise.all(deletePromises);
+
+      // 2. Delete project document
+      await deleteDoc(doc(firestore, "businesses", businessId, "projects", projectId));
+
+      toast({
+        title: "Project Deleted",
+        description: `Project "${project?.title || "Project"}" has been permanently removed.`,
+      });
+      router.push("/projects");
+    } catch (err: any) {
+      console.error("Failed to delete project:", err);
+      toast({
+        variant: "destructive",
+        title: "Delete Failed",
+        description: err.message || "Could not delete project.",
+      });
+      setIsDeleting(false);
+    }
+  };
 
   const handleQuickAddTask = () => {
     if (!quickTaskTitle.trim() || !businessId || !projectId) return;
@@ -521,6 +566,14 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
                 ))}
               </SelectContent>
             </Select>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsDeleteDialogOpen(true)}
+              className="h-10 px-3.5 rounded-xl border-rose-200 text-rose-600 hover:bg-rose-50 hover:text-rose-700 font-semibold text-xs gap-1.5"
+            >
+              <Trash2 className="h-4 w-4" /> Delete Project
+            </Button>
           </>
         }
       />
@@ -1359,6 +1412,49 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Delete Project Confirmation Dialog */}
+      <AlertDialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
+        <AlertDialogContent className="rounded-2xl border-slate-200 max-w-md bg-white">
+          <AlertDialogHeader>
+            <div className="h-11 w-11 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center mb-2 border border-rose-100">
+              <Trash2 className="h-5 w-5" />
+            </div>
+            <AlertDialogTitle className="text-base font-bold text-slate-900">
+              Delete Project
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-slate-500 leading-relaxed">
+              Are you sure you want to delete <strong className="text-slate-800 font-semibold">{project?.title || "this project"}</strong>? This will permanently delete the project record and all associated tasks. This action cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2 sm:gap-2">
+            <AlertDialogCancel
+              disabled={isDeleting}
+              className="rounded-xl text-xs font-semibold"
+            >
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmDelete();
+              }}
+              disabled={isDeleting}
+              className="rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold gap-1.5"
+            >
+              {isDeleting ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Project
+                </>
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

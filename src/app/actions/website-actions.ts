@@ -33,6 +33,7 @@ import {
   StoreThemeConfig,
   StoreTrackingConfig,
 } from "@/lib/storefront-engine";
+import { syncPublicBusinessProjection } from "@/lib/public-business";
 import { FieldValue } from "firebase-admin/firestore";
 import { revalidatePath } from "next/cache";
 
@@ -716,6 +717,11 @@ export async function saveStorefrontConfig(input: SaveStorefrontConfigInput): Pr
         }
       }
     }
+
+    // Synchronize sanitized public projection so public storefront displays current branding
+    await syncPublicBusinessProjection(tenantBusinessId).catch((err) => {
+      console.warn("[saveStorefrontConfig] Projection sync non-blocking warning:", err);
+    });
 
     revalidatePath("/website");
     revalidatePath("/shop");

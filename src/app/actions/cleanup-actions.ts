@@ -2,33 +2,67 @@
 
 import { initializeAdmin } from "@/firebase/admin";
 import { KNOWN_BUSINESS_SUBCOLLECTIONS, computeTenantInactivityDays } from "@/lib/cleanup-audit";
+import { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS } from "@/firebase/server-auth";
 import { revalidatePath } from "next/cache";
 
-const AUTHORIZED_OWNER_EMAILS = [
-  "skillmatrix24@gmail.com",
-  "gw7infra@gmail.com",
-];
+export interface PlatformOwnerAuthResult {
+  authorized: boolean;
+  email?: string;
+  uid?: string;
+  error?: string;
+}
 
-const AUTHORIZED_OWNER_UIDS = [
-  "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2",
-  "jA4htunMjSVcMBpRuzfSx8yooHC2",
-];
+/**
+ * Cryptographically verifies caller identity via Firebase Admin SDK
+ * and enforces Platform Owner authorization policy server-side.
+ * Never trusts client-supplied callerEmail or callerUid strings.
+ */
+export async function verifyPlatformOwnerToken(idToken?: string): Promise<PlatformOwnerAuthResult> {
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return { authorized: false, error: "UNAUTHORIZED: Authentication token required" };
+  }
 
-function isAuthorizedOwner(email?: string | null, uid?: string | null): boolean {
-  if (email && AUTHORIZED_OWNER_EMAILS.includes(email.toLowerCase().trim())) {
-    return true;
+  try {
+    const { admin } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    const email = decoded.email ? String(decoded.email).toLowerCase().trim() : "";
+    const uid = decoded.uid;
+
+    const isAuthorized =
+      (email && PLATFORM_OWNER_EMAILS.includes(email)) ||
+      (uid && PLATFORM_OWNER_UIDS.includes(uid));
+
+    if (!isAuthorized) {
+      return { authorized: false, error: "FORBIDDEN: Platform Owner privilege required" };
+    }
+
+    return { authorized: true, email, uid };
+  } catch (err: any) {
+    const code = err?.code || "";
+    if (code === "auth/id-token-expired") {
+      return { authorized: false, error: "AUTH_TOKEN_EXPIRED: Session expired. Please re-authenticate." };
+    }
+    if (code === "auth/id-token-revoked") {
+      return { authorized: false, error: "AUTH_TOKEN_REVOKED: Session has been revoked." };
+    }
+    return { authorized: false, error: `UNAUTHORIZED: Invalid token (${err?.message || "Verification failed"})` };
   }
-  if (uid && AUTHORIZED_OWNER_UIDS.includes(uid)) {
-    return true;
-  }
-  return false;
 }
 
 /**
  * Inspects live document counts across subcollections of a business.
+ * Strictly restricted to verified Platform Owners.
  */
-export async function inspectBusinessSubcollectionsAction(businessId: string) {
+export async function inspectBusinessSubcollectionsAction(
+  businessId: string,
+  idToken?: string
+) {
   try {
+    const auth = await verifyPlatformOwnerToken(idToken);
+    if (!auth.authorized) {
+      return { success: false, error: auth.error };
+    }
+
     const { db } = initializeAdmin();
     const cleanId = String(businessId || "").trim();
     if (!cleanId) return { success: false, error: "Invalid business ID" };
@@ -77,17 +111,21 @@ export async function inspectBusinessSubcollectionsAction(businessId: string) {
 
 /**
  * Permanently deletes a business and all of its subcollections (Recursive Deep Clean).
+ * Protected: Requires verified Platform Owner ID token. Client-supplied identity arguments are ignored.
  */
 export async function purgeBusinessCompletelyAction(input: {
   businessId: string;
+  idToken?: string;
+  reason?: string;
+  // Deprecated client inputs preserved for signature compatibility, strictly ignored for auth
   callerEmail?: string;
   callerUid?: string;
-  reason?: string;
 }) {
   try {
-    const { businessId, callerEmail, callerUid, reason } = input;
-    if (!isAuthorizedOwner(callerEmail, callerUid)) {
-      return { success: false, error: "UNAUTHORIZED: Platform Owner access required" };
+    const { businessId, idToken, reason } = input;
+    const auth = await verifyPlatformOwnerToken(idToken);
+    if (!auth.authorized) {
+      return { success: false, error: auth.error };
     }
 
     const cleanId = String(businessId || "").trim();
@@ -139,7 +177,7 @@ export async function purgeBusinessCompletelyAction(input: {
       const userBatch = db.batch();
       for (const uDoc of associatedUsersSnap.docs) {
         const uEmail = uDoc.data()?.email?.toLowerCase();
-        if (!AUTHORIZED_OWNER_EMAILS.includes(uEmail)) {
+        if (!PLATFORM_OWNER_EMAILS.includes(uEmail)) {
           userBatch.delete(uDoc.ref);
           totalDeletedDocs++;
         }
@@ -151,14 +189,14 @@ export async function purgeBusinessCompletelyAction(input: {
     await bizRef.delete();
     totalDeletedDocs++;
 
-    // 4. Record audit log
+    // 4. Record audit log with verified caller identity
     await db.collection("system").doc("logs").collection("cleanup").add({
       action: "PURGE_BUSINESS_COMPLETELY",
       businessId: cleanId,
       businessName: bizData?.name || "Unnamed",
       deletedDocsCount: totalDeletedDocs,
       subcollectionsCleaned: deletedSubcollections,
-      triggeredBy: callerEmail || callerUid || "system",
+      triggeredBy: auth.email || auth.uid || "platform_owner",
       reason: reason || "Manual owner purge",
       timestamp: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -181,16 +219,19 @@ export async function purgeBusinessCompletelyAction(input: {
 
 /**
  * Batch purges all trial businesses that have been expired for more than X days.
+ * Strictly restricted to verified Platform Owners.
  */
 export async function batchPurgeStaleTenantsAction(input: {
   minDaysExpired: number;
+  idToken?: string;
   callerEmail?: string;
   callerUid?: string;
 }) {
   try {
-    const { minDaysExpired = 60, callerEmail, callerUid } = input;
-    if (!isAuthorizedOwner(callerEmail, callerUid)) {
-      return { success: false, error: "UNAUTHORIZED: Platform Owner access required" };
+    const { minDaysExpired = 60, idToken } = input;
+    const auth = await verifyPlatformOwnerToken(idToken);
+    if (!auth.authorized) {
+      return { success: false, error: auth.error };
     }
 
     const { db } = initializeAdmin();
@@ -227,8 +268,7 @@ export async function batchPurgeStaleTenantsAction(input: {
     for (const biz of staleToPurge) {
       const result = await purgeBusinessCompletelyAction({
         businessId: biz.id,
-        callerEmail,
-        callerUid,
+        idToken,
         reason: `Auto batch purge: Expired ${biz.daysExpired} days ago (Threshold: ${minDaysExpired}d)`,
       });
 
@@ -256,17 +296,20 @@ export async function batchPurgeStaleTenantsAction(input: {
 
 /**
  * Extends a tenant's trial by N days.
+ * Strictly restricted to verified Platform Owners.
  */
 export async function extendBusinessTrialAction(input: {
   businessId: string;
   additionalDays: number;
+  idToken?: string;
   callerEmail?: string;
   callerUid?: string;
 }) {
   try {
-    const { businessId, additionalDays = 15, callerEmail, callerUid } = input;
-    if (!isAuthorizedOwner(callerEmail, callerUid)) {
-      return { success: false, error: "UNAUTHORIZED: Platform Owner access required" };
+    const { businessId, additionalDays = 15, idToken } = input;
+    const auth = await verifyPlatformOwnerToken(idToken);
+    if (!auth.authorized) {
+      return { success: false, error: auth.error };
     }
 
     const cleanId = String(businessId || "").trim();
@@ -308,17 +351,20 @@ export async function extendBusinessTrialAction(input: {
 }
 
 /**
- * Updates the global deletion policy in Firestore (Immediate Hard Delete vs Soft Delete).
+ * Updates the global deletion policy in Firestore.
+ * Strictly restricted to verified Platform Owners.
  */
 export async function updateGlobalRetentionPolicyAction(input: {
   immediateHardDelete: boolean;
+  idToken?: string;
   callerEmail?: string;
   callerUid?: string;
 }) {
   try {
-    const { immediateHardDelete, callerEmail, callerUid } = input;
-    if (!isAuthorizedOwner(callerEmail, callerUid)) {
-      return { success: false, error: "UNAUTHORIZED: Platform Owner access required" };
+    const { immediateHardDelete, idToken } = input;
+    const auth = await verifyPlatformOwnerToken(idToken);
+    if (!auth.authorized) {
+      return { success: false, error: auth.error };
     }
 
     const { db, admin } = initializeAdmin();
@@ -330,7 +376,7 @@ export async function updateGlobalRetentionPolicyAction(input: {
       .set(
         {
           immediateHardDelete,
-          updatedBy: callerEmail || callerUid,
+          updatedBy: auth.email || auth.uid || "platform_owner",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         },
         { merge: true }
@@ -348,3 +394,4 @@ export async function updateGlobalRetentionPolicyAction(input: {
     return { success: false, error: err.message || "Failed to update policy" };
   }
 }
+

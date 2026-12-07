@@ -683,3 +683,130 @@ export async function settleUnsettledOrder(
     return { success: false, error: err.message };
   }
 }
+
+export interface SavePaymentGatewayInput {
+  businessId: string;
+  idToken: string;
+  gateway: {
+    id?: string;
+    name: string;
+    provider: string;
+    type?: string;
+    isActive: boolean;
+    apiKey?: string;
+    merchantId?: string;
+    apiSecret?: string;
+    webhookSecret?: string;
+    instructions?: string;
+    qrCodeUrl?: string;
+    upiId?: string;
+  };
+}
+
+export interface SavePaymentGatewayResult {
+  success: boolean;
+  gatewayId?: string;
+  error?: string;
+}
+
+/**
+ * Dedicated Server Action for saving Payment Gateway Configuration & Secrets.
+ * Hardened: Writes apiSecret and webhookSecret strictly to server-only privateConfig/gateways.
+ * Saves sanitized metadata (without secrets) to paymentGatewayConfigs/{gatewayId}.
+ * Never returns secrets to the client.
+ */
+export async function savePaymentGatewayConfigAction(
+  input: SavePaymentGatewayInput
+): Promise<SavePaymentGatewayResult> {
+  const { businessId, idToken, gateway } = input;
+
+  if (!businessId || typeof businessId !== 'string') {
+    return { success: false, error: 'INVALID_BUSINESS_ID' };
+  }
+  if (!idToken || typeof idToken !== 'string') {
+    return { success: false, error: 'AUTHENTICATION_TOKEN_REQUIRED' };
+  }
+  if (!gateway || !gateway.name || !gateway.provider) {
+    return { success: false, error: 'INVALID_GATEWAY_DATA' };
+  }
+
+  try {
+    // 1. Cryptographic Authentication & RBAC Authorization
+    const auth = await authenticateMerchantServer({
+      requestedBusinessId: businessId,
+      idToken,
+      allowedRoles: ['admin', 'owner'],
+    });
+
+    if (!auth.authorized) {
+      return {
+        success: false,
+        error: auth.error === 'INSUFFICIENT_ROLE_PERMISSIONS'
+          ? 'INSUFFICIENT_ROLE_PERMISSIONS'
+          : 'UNAUTHORIZED_ACCESS',
+      };
+    }
+
+    const { db } = initializeAdmin();
+    const resolvedBizId = auth.businessId || businessId;
+    const configId = gateway.id && gateway.id.trim() ? gateway.id.trim() : `gw_${Date.now()}`;
+
+    // 2. Write secrets exclusively to server-only vault (businesses/{businessId}/privateConfig/gateways)
+    const apiSecret = gateway.apiSecret?.trim();
+    const webhookSecret = gateway.webhookSecret?.trim();
+
+    if (apiSecret || webhookSecret) {
+      const privateRef = db.doc(`businesses/${resolvedBizId}/privateConfig/gateways`);
+      const privateSnap = await privateRef.get();
+      const existingPrivate = privateSnap.exists ? privateSnap.data() || {} : {};
+
+      const existingEntry = existingPrivate[configId] || {};
+      const updatedEntry = {
+        ...existingEntry,
+        ...(apiSecret ? { apiSecret } : {}),
+        ...(webhookSecret ? { webhookSecret } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+
+      await privateRef.set({
+        ...existingPrivate,
+        [configId]: updatedEntry,
+      }, { merge: true });
+    }
+
+    // 3. Save sanitized public configuration to paymentGatewayConfigs/{configId}
+    // EXCLUDES apiSecret and webhookSecret completely
+    const publicRef = db.doc(`businesses/${resolvedBizId}/paymentGatewayConfigs/${configId}`);
+    const publicData: Record<string, any> = {
+      id: configId,
+      businessId: resolvedBizId,
+      name: String(gateway.name).trim(),
+      provider: String(gateway.provider).trim(),
+      type: gateway.type || 'CARD',
+      isActive: Boolean(gateway.isActive),
+      apiKey: gateway.apiKey ? String(gateway.apiKey).trim() : '',
+      merchantId: gateway.merchantId ? String(gateway.merchantId).trim() : '',
+      hasApiSecret: Boolean(apiSecret),
+      hasWebhookSecret: Boolean(webhookSecret),
+      instructions: gateway.instructions || '',
+      qrCodeUrl: gateway.qrCodeUrl || '',
+      upiId: gateway.upiId || '',
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    await publicRef.set(publicData, { merge: true });
+
+    // 4. Return success with gatewayId only (NEVER returns secret values)
+    return {
+      success: true,
+      gatewayId: configId,
+    };
+  } catch (err: any) {
+    console.error('[savePaymentGatewayConfigAction] Error:', err);
+    return {
+      success: false,
+      error: err.message || 'GATEWAY_CONFIG_SAVE_FAILED',
+    };
+  }
+}
+

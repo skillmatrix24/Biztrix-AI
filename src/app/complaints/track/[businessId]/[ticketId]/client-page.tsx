@@ -54,6 +54,7 @@ import {
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "@/hooks/use-toast";
+import { getBusinessIdBySlug } from "@/app/actions/p0-migration";
 
 const STATUS_CONFIG: Record<
   string,
@@ -140,18 +141,12 @@ export default function PublicComplaintTrackingPage(props: {
       if (paramId.startsWith("biz_")) {
         setBusinessId(paramId);
       } else {
-        const q = query(
-          collection(firestore, "businesses"),
-          where("slug", "==", paramId.toLowerCase()),
-          limit(1)
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) setBusinessId(snap.docs[0].id);
-        else setBusinessId(paramId);
+        const id = await getBusinessIdBySlug(paramId);
+        setBusinessId(id || paramId);
       }
     }
     resolveId();
-  }, [paramId, firestore]);
+  }, [paramId]);
 
   useEffect(() => {
     async function findTicket() {
@@ -189,7 +184,7 @@ export default function PublicComplaintTrackingPage(props: {
   };
 
   const bizRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business } = useDoc<any>(bizRef);

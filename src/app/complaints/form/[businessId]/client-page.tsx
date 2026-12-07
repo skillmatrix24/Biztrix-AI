@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useRef } from "react";
+import { submitPublicComplaintAction } from "@/app/actions/public-service-actions";
 import {
   Headset,
   Send,
@@ -42,7 +43,7 @@ export default function PublicComplaintForm(props: {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const bizRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business, isLoading: isBizLoading } = useDoc<any>(bizRef);
@@ -85,51 +86,37 @@ export default function PublicComplaintForm(props: {
 
     setIsSubmitting(true);
     try {
-      const generatedTicketId = `T-${Math.floor(1000 + Math.random() * 9000)}`;
-      const complaintsRef = collection(
-        firestore,
-        "businesses",
+      const res = await submitPublicComplaintAction({
         businessId,
-        "complaints"
-      );
-
-      const docRef = await addDocumentNonBlocking(complaintsRef, {
-        ...formData,
-        ticketId: generatedTicketId,
-        businessId,
-        status: "new",
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+        formData: {
+          customerName: formData.customerName,
+          customerPhone: formData.customerPhone,
+          subject: formData.subject,
+          description: formData.description,
+          category: formData.category,
+          priority: formData.priority,
+          branchLocation: formData.branchLocation,
+          mediaUrls: formData.mediaUrls,
+        },
       });
 
-      if (business?.ownerId) {
-        addDocumentNonBlocking(
-          collection(firestore, "businesses", businessId, "notifications"),
-          {
-            businessId,
-            recipientId: business.ownerId,
-            title: "New Support Ticket",
-            message: `${formData.customerName} filed a complaint: ${formData.subject}`,
-            type: "message",
-            isRead: false,
-            createdAt: serverTimestamp(),
-          }
-        );
+      if (!res.success) {
+        throw new Error(res.error || "Submission failed.");
       }
 
-      setTicketId(generatedTicketId);
-      if (docRef) setDocId(docRef.id);
+      setTicketId(res.ticketId || "");
+      if (res.docId) setDocId(res.docId);
       setIsSuccess(true);
       toast({
         title: "Ticket Created",
         description: "The support team has been notified.",
       });
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
       toast({
         variant: "destructive",
         title: "Submission Failed",
-        description: "Please check your connection and try again.",
+        description: e.message || "Please check your connection and try again.",
       });
     } finally {
       setIsSubmitting(false);

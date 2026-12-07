@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   const { db } = initializeAdmin();
 
   try {
-    // 1. Resolve Webhook Secret from Gateway Config
+    // 1. Resolve Active Gateway and Webhook Secret from privateConfig
     const gatewayQuery = db.collection(`businesses/${businessId}/paymentGatewayConfigs`)
       .where('provider', '==', 'RAZORPAY')
       .where('isActive', '==', true)
@@ -31,8 +31,19 @@ export async function POST(request: Request) {
     const gatewaySnap = await gatewayQuery.get();
     if (gatewaySnap.empty) throw new Error("Gateway not found");
     
-    const gatewayData = gatewaySnap.docs[0].data();
-    const webhookSecret = gatewayData.webhookSecret;
+    const gatewayDoc = gatewaySnap.docs[0];
+    const gatewayId = gatewayDoc.id;
+    const gatewayData = gatewayDoc.data();
+
+    // Prioritize server-only private vault (businesses/{businessId}/privateConfig/gateways)
+    const privateRef = db.doc(`businesses/${businessId}/privateConfig/gateways`);
+    const privateSnap = await privateRef.get();
+    const privateData = privateSnap.exists ? privateSnap.data() : null;
+
+    const webhookSecret =
+      privateData?.[gatewayId]?.webhookSecret ||
+      privateData?.webhookSecret ||
+      gatewayData?.webhookSecret; // Graceful fallback for legacy tenants pending rotation
 
     if (!webhookSecret) throw new Error("Webhook secret not established");
 

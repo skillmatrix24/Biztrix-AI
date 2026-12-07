@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { submitPublicFeedbackAction } from "@/app/actions/public-service-actions";
 import {
   Star,
   Send,
@@ -92,7 +93,7 @@ export default function PublicFeedbackPage(props: {
   const auth = useAuth();
 
   const bizRef = useMemoFirebase(
-    () => (businessId ? doc(firestore, "businesses", businessId) : null),
+    () => (businessId ? doc(firestore, "publicBusinesses", businessId) : null),
     [firestore, businessId]
   );
   const { data: business, isLoading: isBizLoading } = useDoc<any>(bizRef);
@@ -262,46 +263,34 @@ export default function PublicFeedbackPage(props: {
 
     setIsSubmitting(true);
     try {
-      const feedbackRef = collection(
-        firestore,
-        "businesses",
+      const res = await submitPublicFeedbackAction({
         businessId,
-        "feedback"
-      );
-      const docRef = await addDocumentNonBlocking(feedbackRef, {
-        ...formData,
-        businessId,
-        status: "new",
-        replies: [],
-        createdAt: serverTimestamp(),
+        formData: {
+          customerName: formData.customerName,
+          customerContact: formData.customerContact,
+          rating: formData.rating,
+          category: formData.category,
+          data: formData.data,
+        },
         isVerified: verificationStatus === "verified",
       });
-      if (business?.ownerId) {
-        addDocumentNonBlocking(
-          collection(firestore, "businesses", businessId, "notifications"),
-          {
-            businessId,
-            recipientId: business.ownerId,
-            title: "New Feedback Received",
-            message: `${formData.customerName} submitted feedback for ${formData.category}`,
-            type: "message",
-            isRead: false,
-            createdAt: serverTimestamp(),
-          }
-        );
+
+      if (!res.success) {
+        throw new Error(res.error || "Failed to submit feedback.");
       }
-      setSubmissionId(docRef?.id || "");
+
+      setSubmissionId(res.submissionId || "");
       setIsSuccess(true);
       toast({
         title: "Feedback Received",
         description: "Thank you for your valuable input!",
       });
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
       toast({
         variant: "destructive",
         title: "Error",
-        description: "Could not submit. Please try again.",
+        description: e.message || "Could not submit. Please try again.",
       });
     } finally {
       setIsSubmitting(false);
