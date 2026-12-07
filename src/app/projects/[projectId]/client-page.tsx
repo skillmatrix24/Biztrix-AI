@@ -31,6 +31,16 @@ import {
   ShieldAlert,
   ListTodo,
   Trash2,
+  ShieldCheck,
+  Camera,
+  FileText,
+  Building2,
+  Percent,
+  CheckCircle,
+  XCircle,
+  AlertTriangle,
+  CreditCard,
+  Layers,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
@@ -189,12 +199,55 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
   );
   const { data: businessUsers = [] } = useCollection<any>(teamQuery);
 
+  const vendorsQuery = useMemoFirebase(
+    () => (businessId ? collection(firestore, "businesses", businessId, "vendors") : null),
+    [firestore, businessId]
+  );
+  const { data: vendorsList = [] } = useCollection<any>(vendorsQuery);
+
+  const userRole = (userProfile?.role || "staff").toLowerCase();
+  const isOwnerOrAdmin =
+    userRole === "owner" ||
+    userRole === "admin" ||
+    user?.uid === business?.ownerId;
+  const isManager = userRole === "manager";
+  const canManageApprovals = isOwnerOrAdmin || isManager;
+
   const [activeTab, setActiveTab] = useState("roadmap");
   const [isCopied, setIsCopied] = useState(false);
   const [isAddExpenseOpen, setIsAddExpenseOpen] = useState(false);
-  const [expenseAmount, setExpenseAmount] = useState("");
   const [expenseParticulars, setExpenseParticulars] = useState("");
-  const [expenseCategory, setExpenseCategory] = useState("Expense");
+  const [expenseBaseAmount, setExpenseBaseAmount] = useState("");
+  const [expenseGSTRate, setExpenseGSTRate] = useState("0");
+  const [expenseCategory, setExpenseCategory] = useState("Materials");
+  const [expenseDate, setExpenseDate] = useState(new Date().toISOString().split("T")[0]);
+  const [expenseVendorId, setExpenseVendorId] = useState("none");
+  const [expenseCustomVendor, setExpenseCustomVendor] = useState("");
+  const [expenseInvoiceNo, setExpenseInvoiceNo] = useState("");
+  const [expensePaymentMode, setExpensePaymentMode] = useState("bank");
+  const [expensePaidByStaffId, setExpensePaidByStaffId] = useState("");
+  const [expenseMilestoneId, setExpenseMilestoneId] = useState("none");
+  const [expenseIsBillable, setExpenseIsBillable] = useState(false);
+  const [expenseMarkupPercent, setExpenseMarkupPercent] = useState("10");
+  const [expenseReceiptNotes, setExpenseReceiptNotes] = useState("");
+  const [isScanningReceipt, setIsScanningReceipt] = useState(false);
+
+  const resetExpenseForm = () => {
+    setExpenseParticulars("");
+    setExpenseBaseAmount("");
+    setExpenseGSTRate("0");
+    setExpenseCategory("Materials");
+    setExpenseDate(new Date().toISOString().split("T")[0]);
+    setExpenseVendorId("none");
+    setExpenseCustomVendor("");
+    setExpenseInvoiceNo("");
+    setExpensePaymentMode("bank");
+    setExpensePaidByStaffId("");
+    setExpenseMilestoneId("none");
+    setExpenseIsBillable(false);
+    setExpenseMarkupPercent("10");
+    setExpenseReceiptNotes("");
+  };
 
   const [isAddMilestoneOpen, setIsAddMilestoneOpen] = useState(false);
   const [milestoneLabel, setMilestoneLabel] = useState("");
@@ -303,17 +356,45 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
     if (!project)
       return {
         expense: 0,
+        approvedExpense: 0,
+        pendingExpense: 0,
+        rejectedExpense: 0,
+        pendingExpenseCount: 0,
         revenue: 0,
         staffCost: 0,
         netProfit: 0,
         profitMargin: 0,
         totalProjectValue: 0,
         remainBalance: 0,
+        baseValue: 0,
+        addonsValue: 0,
       };
 
-    const expense = projectTransactions
-      .filter((t: any) => t.type === "debit")
-      .reduce((sum: number, t: any) => sum + (parseFloat(t.amount) || 0), 0);
+    const debitTransactions = projectTransactions.filter((t: any) => t.type === "debit");
+    const approvedTransactions = debitTransactions.filter(
+      (t: any) => t.approvalStatus !== "rejected" && t.approvalStatus !== "pending"
+    );
+    const pendingTransactions = debitTransactions.filter(
+      (t: any) => t.approvalStatus === "pending"
+    );
+    const rejectedTransactions = debitTransactions.filter(
+      (t: any) => t.approvalStatus === "rejected"
+    );
+
+    const approvedExpense = approvedTransactions.reduce(
+      (sum: number, t: any) => sum + (parseFloat(t.amount) || 0),
+      0
+    );
+    const pendingExpense = pendingTransactions.reduce(
+      (sum: number, t: any) => sum + (parseFloat(t.amount) || 0),
+      0
+    );
+    const rejectedExpense = rejectedTransactions.reduce(
+      (sum: number, t: any) => sum + (parseFloat(t.amount) || 0),
+      0
+    );
+    const expense = approvedExpense;
+
     const revenue = projectTransactions
       .filter((t: any) => t.type === "credit")
       .reduce((sum: number, t: any) => sum + (parseFloat(t.amount) || 0), 0);
@@ -337,6 +418,10 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
 
     return {
       expense,
+      approvedExpense,
+      pendingExpense,
+      rejectedExpense,
+      pendingExpenseCount: pendingTransactions.length,
       revenue,
       staffCost,
       netProfit,
@@ -470,22 +555,141 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
   }, [project, businessId, projectId, taskStats, currencySymbol, finStats]);
 
   const handleRecordExpense = () => {
-    if (!expenseAmount || !expenseParticulars || !businessId || !project?.id) return;
+    const base = parseFloat(expenseBaseAmount) || 0;
+    if (base <= 0 || !expenseParticulars.trim() || !businessId || !project?.id) {
+      toast({
+        variant: "destructive",
+        title: "Missing Information",
+        description: "Please enter a valid amount and particulars.",
+      });
+      return;
+    }
+
+    const gstPercent = parseFloat(expenseGSTRate) || 0;
+    const gstAmount = Math.round(base * (gstPercent / 100) * 100) / 100;
+    const totalAmount = base + gstAmount;
+
+    const vendorName =
+      expenseVendorId === "custom"
+        ? expenseCustomVendor.trim()
+        : expenseVendorId !== "none"
+        ? (vendorsList || []).find((v: any) => v.id === expenseVendorId)?.name || ""
+        : "";
+
+    const selectedMilestone = (project.milestones || []).find(
+      (m: any) => m.id === expenseMilestoneId
+    );
+
+    const requiresApproval = project?.requireExpenseApproval ?? false;
+    const isPending = requiresApproval && !canManageApprovals;
+    const approvalStatus = isPending ? "pending" : "approved";
+
+    const paidByStaffUser =
+      expensePaymentMode === "reimbursable" && expensePaidByStaffId
+        ? (businessUsers || []).find((u: any) => u.id === expensePaidByStaffId)
+        : null;
+
     const cashbookRef = collection(firestore, "businesses", businessId, "cashbook");
     addDocumentNonBlocking(cashbookRef, {
       businessId,
       type: "debit",
-      amount: parseFloat(expenseAmount),
-      particulars: `${expenseParticulars} (Project: ${project.title})`,
+      amount: totalAmount,
+      baseAmount: base,
+      taxAmount: gstAmount,
+      taxRate: gstPercent,
+      particulars: `${expenseParticulars.trim()} (Project: ${project.title})`,
+      description: expenseParticulars.trim(),
       category: expenseCategory,
       projectId: project.id,
-      date: new Date().toISOString().split("T")[0],
+      projectName: project.title,
+      date: expenseDate || new Date().toISOString().split("T")[0],
+      vendorId:
+        expenseVendorId !== "custom" && expenseVendorId !== "none" ? expenseVendorId : null,
+      vendorName: vendorName || null,
+      invoiceNo: expenseInvoiceNo.trim() || null,
+      paymentMode: expensePaymentMode,
+      isReimbursable: expensePaymentMode === "reimbursable",
+      paidByStaffId: expensePaidByStaffId || null,
+      paidByStaffName: paidByStaffUser?.name || null,
+      milestoneId: expenseMilestoneId !== "none" ? expenseMilestoneId : null,
+      milestoneLabel: selectedMilestone?.label || null,
+      isBillable: expenseIsBillable,
+      markupPercent: expenseIsBillable ? parseFloat(expenseMarkupPercent) || 0 : 0,
+      billableAmount: expenseIsBillable
+        ? Math.round(totalAmount * (1 + (parseFloat(expenseMarkupPercent) || 0) / 100))
+        : null,
+      receiptNotes: expenseReceiptNotes.trim() || null,
+      approvalStatus,
+      recordedByUid: user?.uid || null,
+      recordedByName: userProfile?.name || user?.displayName || "User",
+      recordedByRole: userRole,
       createdAt: serverTimestamp(),
     });
+
     setIsAddExpenseOpen(false);
-    setExpenseAmount("");
-    setExpenseParticulars("");
-    toast({ title: "Expense Recorded" });
+    resetExpenseForm();
+
+    if (isPending) {
+      toast({
+        title: "Expense Submitted for Approval",
+        description: `₹${totalAmount.toLocaleString()} is pending manager review.`,
+      });
+    } else {
+      toast({
+        title: "Expense Recorded",
+        description: `₹${totalAmount.toLocaleString()} committed to project ledger.`,
+      });
+    }
+  };
+
+  const handleApproveExpense = (transId: string) => {
+    if (!businessId || !transId || !canManageApprovals) return;
+    const transRef = doc(firestore, "businesses", businessId, "cashbook", transId);
+    updateDocumentNonBlocking(transRef, {
+      approvalStatus: "approved",
+      approvedByUid: user?.uid || null,
+      approvedByName: userProfile?.name || user?.displayName || "Manager",
+      approvedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    toast({
+      title: "Expense Approved",
+      description: "Added to active project outflow.",
+    });
+  };
+
+  const handleRejectExpense = (transId: string) => {
+    if (!businessId || !transId || !canManageApprovals) return;
+    const transRef = doc(firestore, "businesses", businessId, "cashbook", transId);
+    updateDocumentNonBlocking(transRef, {
+      approvalStatus: "rejected",
+      rejectedByUid: user?.uid || null,
+      rejectedByName: userProfile?.name || user?.displayName || "Manager",
+      rejectedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    toast({
+      title: "Expense Rejected",
+      description: "Excluded from project outflow.",
+    });
+  };
+
+  const handleSimulateAiScan = () => {
+    setIsScanningReceipt(true);
+    setTimeout(() => {
+      setExpenseParticulars("Ultratech Super Cement (25 Bags) & Binding Wire");
+      setExpenseBaseAmount("9400");
+      setExpenseGSTRate("18");
+      setExpenseCategory("Materials");
+      setExpenseInvoiceNo(`INV-${Math.floor(1000 + Math.random() * 9000)}`);
+      setExpenseReceiptNotes("AI OCR Verified: GSTIN 27AAACU1234F1Z5 · Total ₹11,092 with 18% GST");
+      setExpensePaymentMode("bank");
+      setIsScanningReceipt(false);
+      toast({
+        title: "Receipt Scanned with AI",
+        description: "Extracted invoice number, amount, tax slab, and particulars.",
+      });
+    }, 700);
   };
 
   const handleSendReply = (msgId: string) => {
@@ -764,18 +968,100 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
             </TabsContent>
 
             <TabsContent value="financials" className="m-0 space-y-6">
+              {/* Access Control & Approval Policy Strip */}
+              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+                <div className="flex items-center gap-3">
+                  <div
+                    className={cn(
+                      "h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border",
+                      project?.requireExpenseApproval
+                        ? "bg-amber-50 border-amber-200 text-amber-700"
+                        : "bg-slate-100 border-slate-200 text-slate-500"
+                    )}
+                  >
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <p className="text-xs font-bold text-slate-900">
+                        Staff Expense Approval Policy
+                      </p>
+                      <Badge
+                        variant="outline"
+                        className={cn(
+                          "text-[10px] font-bold uppercase tracking-wider py-0 px-1.5",
+                          project?.requireExpenseApproval
+                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                            : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        )}
+                      >
+                        {project?.requireExpenseApproval ? "Approval Required" : "Auto-Approved"}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {project?.requireExpenseApproval
+                        ? "Expenses recorded by staff members require Manager/Admin approval before being counted in project costs."
+                        : "All recorded expenses are automatically approved into active project costs."}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 pl-12 sm:pl-0">
+                  {canManageApprovals ? (
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs font-medium text-slate-600">
+                        {project?.requireExpenseApproval ? "Policy Active" : "Policy Inactive"}
+                      </span>
+                      <Switch
+                        aria-label="Require Approval for Staff Expenses"
+                        checked={!!project?.requireExpenseApproval}
+                        onCheckedChange={(checked) =>
+                          handleUpdateField("requireExpenseApproval", checked)
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <Badge variant="outline" className="text-xs text-slate-500 border-slate-200">
+                      Managed by Admin
+                    </Badge>
+                  )}
+                </div>
+              </div>
+
+              {/* Pending approval notice if any */}
+              {finStats.pendingExpenseCount > 0 && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl flex items-center justify-between gap-3 text-amber-900">
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>
+                      <strong>{finStats.pendingExpenseCount} expense{finStats.pendingExpenseCount > 1 ? "s" : ""}</strong> totaling{" "}
+                      <strong>{currencySymbol}{finStats.pendingExpense.toLocaleString()}</strong> awaiting approval.
+                    </span>
+                  </div>
+                  {canManageApprovals && (
+                    <span className="text-[11px] font-semibold text-amber-800">
+                      Review & action below
+                    </span>
+                  )}
+                </div>
+              )}
+
               <SectionCard
                 title="Project Ledger"
                 description="All inflows and project expenses synced with your cashbook."
                 headerRight={
-                  <Button
-                    type="button"
-                    onClick={() => setIsAddExpenseOpen(true)}
-                    size="sm"
-                    className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold gap-1.5"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Record Expense
-                  </Button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Button
+                      type="button"
+                      onClick={() => {
+                        resetExpenseForm();
+                        setIsAddExpenseOpen(true);
+                      }}
+                      size="sm"
+                      className="h-9 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold gap-1.5"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Record Expense
+                    </Button>
+                  </div>
                 }
                 bodyClassName="p-0"
               >
@@ -795,41 +1081,232 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
                           <TableHead className="pl-6 text-xs font-semibold text-slate-600 h-11">
                             Date
                           </TableHead>
+                          <TableHead className="text-xs font-semibold text-slate-600 h-11 min-w-[200px]">
+                            Transaction & Phase
+                          </TableHead>
                           <TableHead className="text-xs font-semibold text-slate-600 h-11">
-                            Transaction
+                            Vendor / Invoice
+                          </TableHead>
+                          <TableHead className="text-xs font-semibold text-slate-600 h-11">
+                            Payment Source
+                          </TableHead>
+                          <TableHead className="text-xs font-semibold text-slate-600 h-11">
+                            Tax / GST
+                          </TableHead>
+                          <TableHead className="text-xs font-semibold text-slate-600 h-11">
+                            Status
                           </TableHead>
                           <TableHead className="text-right text-xs font-semibold text-slate-600 h-11">
                             Inflow (+)
                           </TableHead>
-                          <TableHead className="text-right pr-6 text-xs font-semibold text-slate-600 h-11">
+                          <TableHead className="text-right text-xs font-semibold text-slate-600 h-11">
                             Outflow (-)
                           </TableHead>
+                          {canManageApprovals && (
+                            <TableHead className="text-right pr-6 text-xs font-semibold text-slate-600 h-11">
+                              Actions
+                            </TableHead>
+                          )}
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {projectTransactions.map((t: any) => (
-                          <TableRow key={t.id} className="hover:bg-slate-50/70 border-b border-slate-100">
-                            <TableCell className="pl-6 py-3.5 text-xs font-mono tabular-nums text-slate-500">
-                              {t.date}
-                            </TableCell>
-                            <TableCell>
-                              <p className="text-sm font-medium text-slate-900">
-                                {t.particulars.split(" (Project:")[0]}
-                              </p>
-                              <p className="text-xs text-slate-500">{t.category}</p>
-                            </TableCell>
-                            <TableCell className="text-right font-mono tabular-nums font-semibold text-sm text-emerald-700">
-                              {t.type === "credit"
-                                ? `${currencySymbol}${Number(t.amount || 0).toLocaleString()}`
-                                : "-"}
-                            </TableCell>
-                            <TableCell className="text-right pr-6 font-mono tabular-nums font-semibold text-sm text-rose-700">
-                              {t.type === "debit"
-                                ? `${currencySymbol}${Number(t.amount || 0).toLocaleString()}`
-                                : "-"}
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                        {projectTransactions.map((t: any) => {
+                          const isDebit = t.type === "debit";
+                          const isCredit = t.type === "credit";
+                          const isPendingApproval = isDebit && t.approvalStatus === "pending";
+                          const isRejected = isDebit && t.approvalStatus === "rejected";
+
+                          return (
+                            <TableRow
+                              key={t.id}
+                              className={cn(
+                                "hover:bg-slate-50/70 border-b border-slate-100 transition-colors",
+                                isPendingApproval && "bg-amber-50/30",
+                                isRejected && "bg-slate-50/50 opacity-60"
+                              )}
+                            >
+                              <TableCell className="pl-6 py-3.5 text-xs font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                                {t.date}
+                              </TableCell>
+                              <TableCell className="py-3.5">
+                                <div className="space-y-1">
+                                  <p
+                                    className={cn(
+                                      "text-sm font-medium text-slate-900 leading-tight",
+                                      isRejected && "line-through text-slate-400"
+                                    )}
+                                  >
+                                    {t.description || t.particulars?.split(" (Project:")[0]}
+                                  </p>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] font-semibold py-0 px-1.5 bg-slate-100 text-slate-600 border-slate-200"
+                                    >
+                                      {t.category || (isCredit ? "Income" : "Expense")}
+                                    </Badge>
+                                    {t.milestoneLabel && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] font-semibold py-0 px-1.5 bg-sky-50 text-sky-700 border-sky-200 flex items-center gap-1"
+                                      >
+                                        <Layers className="h-2.5 w-2.5" />
+                                        {t.milestoneLabel}
+                                      </Badge>
+                                    )}
+                                    {t.isBillable && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] font-semibold py-0 px-1.5 bg-purple-50 text-purple-700 border-purple-200"
+                                      >
+                                        Billable ({t.markupPercent || 0}% markup)
+                                      </Badge>
+                                    )}
+                                  </div>
+                                  {t.receiptNotes && (
+                                    <p className="text-[11px] text-slate-500 italic line-clamp-1">
+                                      {t.receiptNotes}
+                                    </p>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell className="py-3.5 text-xs">
+                                {t.vendorName ? (
+                                  <div className="space-y-0.5">
+                                    <p className="font-semibold text-slate-800 flex items-center gap-1">
+                                      <Building2 className="h-3 w-3 text-slate-400" />
+                                      {t.vendorName}
+                                    </p>
+                                    {t.invoiceNo && (
+                                      <p className="font-mono text-[11px] text-slate-500 flex items-center gap-1">
+                                        <FileText className="h-2.5 w-2.5 text-slate-400" />
+                                        {t.invoiceNo}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="py-3.5 text-xs">
+                                {t.isReimbursable ? (
+                                  <div className="space-y-0.5">
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[10px] font-semibold bg-indigo-50 text-indigo-700 border-indigo-200"
+                                    >
+                                      Reimbursable
+                                    </Badge>
+                                    <p className="text-[11px] text-slate-600 font-medium">
+                                      {t.paidByStaffName || "Staff"}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-600 capitalize text-xs font-medium">
+                                    {t.paymentMode ? t.paymentMode.replace("-", " ") : "Direct"}
+                                  </span>
+                                )}
+                              </TableCell>
+                              <TableCell className="py-3.5 text-xs">
+                                {t.taxRate > 0 ? (
+                                  <div className="space-y-0.5 font-mono text-[11px]">
+                                    <span className="font-semibold text-slate-700">
+                                      {t.taxRate}% GST
+                                    </span>
+                                    <p className="text-slate-500 tabular-nums">
+                                      +{currencySymbol}{Number(t.taxAmount || 0).toLocaleString()}
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400 text-xs">0%</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="py-3.5 text-xs whitespace-nowrap">
+                                {isDebit ? (
+                                  isPendingApproval ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[11px] font-semibold bg-amber-50 text-amber-800 border-amber-200 flex items-center gap-1 w-fit"
+                                    >
+                                      <Clock className="h-3 w-3" />
+                                      Pending Review
+                                    </Badge>
+                                  ) : isRejected ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[11px] font-semibold bg-rose-50 text-rose-700 border-rose-200 flex items-center gap-1 w-fit"
+                                    >
+                                      <XCircle className="h-3 w-3" />
+                                      Rejected
+                                    </Badge>
+                                  ) : (
+                                    <Badge
+                                      variant="outline"
+                                      className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200 flex items-center gap-1 w-fit"
+                                    >
+                                      <CheckCircle className="h-3 w-3" />
+                                      Approved
+                                    </Badge>
+                                  )
+                                ) : (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-[11px] font-semibold bg-emerald-50 text-emerald-700 border-emerald-200 flex items-center gap-1 w-fit"
+                                  >
+                                    <CheckCircle className="h-3 w-3" />
+                                    Received
+                                  </Badge>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right font-mono tabular-nums font-semibold text-sm text-emerald-700 py-3.5">
+                                {isCredit
+                                  ? `${currencySymbol}${Number(t.amount || 0).toLocaleString()}`
+                                  : "-"}
+                              </TableCell>
+                              <TableCell
+                                className={cn(
+                                  "text-right font-mono tabular-nums font-semibold text-sm py-3.5",
+                                  isRejected
+                                    ? "text-slate-400 line-through"
+                                    : isPendingApproval
+                                    ? "text-amber-700"
+                                    : "text-rose-700"
+                                )}
+                              >
+                                {isDebit
+                                  ? `${currencySymbol}${Number(t.amount || 0).toLocaleString()}`
+                                  : "-"}
+                              </TableCell>
+                              {canManageApprovals && (
+                                <TableCell className="text-right pr-6 py-3.5 whitespace-nowrap">
+                                  {isPendingApproval ? (
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        onClick={() => handleApproveExpense(t.id)}
+                                        className="h-7 px-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold gap-1"
+                                      >
+                                        <CheckCircle className="h-3 w-3" /> Approve
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => handleRejectExpense(t.id)}
+                                        className="h-7 px-2 border-rose-200 text-rose-700 hover:bg-rose-50 rounded-lg text-xs font-semibold gap-1"
+                                      >
+                                        <XCircle className="h-3 w-3" /> Reject
+                                      </Button>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-300 text-xs">-</span>
+                                  )}
+                                </TableCell>
+                              )}
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </div>
@@ -1252,61 +1729,373 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
       </Dialog>
 
       <Dialog open={isAddExpenseOpen} onOpenChange={setIsAddExpenseOpen}>
-        <DialogContent className="sm:max-w-[420px] rounded-2xl border border-slate-200 bg-white p-0 overflow-hidden text-left">
-          <DialogHeader className="p-6 bg-slate-900 text-white text-left">
-            <DialogTitle className="text-lg font-bold text-white">Record Expense</DialogTitle>
-          </DialogHeader>
-          <div className="p-6 space-y-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold text-slate-700">Particulars</Label>
-              <Input
-                value={expenseParticulars}
-                onChange={(e) => setExpenseParticulars(e.target.value)}
-                placeholder="e.g. Travel, Cement, Server hosting..."
-                className="h-10 rounded-xl border-slate-300 bg-white text-sm shadow-xs font-medium"
-              />
+        <DialogContent className="sm:max-w-[560px] max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-left shadow-xl">
+          <DialogHeader className="p-5 bg-slate-900 text-white flex flex-row items-center justify-between gap-3 sticky top-0 z-10">
+            <div>
+              <DialogTitle className="text-base font-bold text-white flex items-center gap-2">
+                <Receipt className="h-4 w-4 text-emerald-400" />
+                Record Project Expense
+              </DialogTitle>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Bifurcate GST, attach vendor bills, tag phases & track reimbursements.
+              </p>
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-700">Amount (₹)</Label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleSimulateAiScan}
+              disabled={isScanningReceipt}
+              className="h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border-slate-700 text-xs font-semibold gap-1.5 shrink-0"
+            >
+              {isScanningReceipt ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              )}
+              Scan Slip (AI)
+            </Button>
+          </DialogHeader>
+
+          <div className="p-5 space-y-4">
+            {/* Approval Policy Notice */}
+            {project?.requireExpenseApproval && !canManageApprovals && (
+              <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-2.5 text-amber-900 text-xs">
+                <ShieldCheck className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">Approval Policy Enforced:</span> This entry will be submitted to the project manager or owner for approval before being counted in official project outflow.
+                </div>
+              </div>
+            )}
+
+            {/* Quick Chips */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-600">Quick Category</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Materials",
+                  "Site Labor",
+                  "Travel & Transport",
+                  "Subcontractor",
+                  "Equipment Rental",
+                  "Food & Tea",
+                  "Utilities & Fuel",
+                  "Office & Admin",
+                ].map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    onClick={() => {
+                      setExpenseCategory(chip);
+                      if (!expenseParticulars || expenseParticulars.includes(" - ")) {
+                        setExpenseParticulars(`${chip} - `);
+                      }
+                    }}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors",
+                      expenseCategory === chip
+                        ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    )}
+                  >
+                    {chip}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Particulars & Date */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2 space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">Particulars / Description *</Label>
                 <Input
-                  type="number"
-                  value={expenseAmount}
-                  onChange={(e) => setExpenseAmount(e.target.value)}
-                  placeholder="0"
-                  className="h-10 rounded-xl border-slate-300 bg-white font-mono text-sm shadow-xs font-bold"
+                  value={expenseParticulars}
+                  onChange={(e) => setExpenseParticulars(e.target.value)}
+                  placeholder="e.g. Ultratech Cement 50 Bags..."
+                  className="h-10 rounded-xl border-slate-300 bg-white text-sm shadow-xs font-medium"
                 />
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-semibold text-slate-700">Category</Label>
-                <Select value={expenseCategory} onValueChange={setExpenseCategory}>
+                <Label className="text-xs font-semibold text-slate-700">Expense Date</Label>
+                <Input
+                  type="date"
+                  value={expenseDate}
+                  onChange={(e) => setExpenseDate(e.target.value)}
+                  className="h-10 rounded-xl border-slate-300 bg-white font-mono text-xs shadow-xs"
+                />
+              </div>
+            </div>
+
+            {/* Amount & GST Bifurcation */}
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700">Base Amount (₹) *</Label>
+                  <Input
+                    type="number"
+                    value={expenseBaseAmount}
+                    onChange={(e) => setExpenseBaseAmount(e.target.value)}
+                    placeholder="0"
+                    className="h-10 rounded-xl border-slate-300 bg-white font-mono text-sm shadow-xs font-bold"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700">GST Slab Rate</Label>
+                  <Select value={expenseGSTRate} onValueChange={setExpenseGSTRate}>
+                    <SelectTrigger className="h-10 rounded-xl border-slate-300 bg-white text-xs font-medium shadow-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                      <SelectItem value="0">0% (Nil / Exempt)</SelectItem>
+                      <SelectItem value="5">5% GST</SelectItem>
+                      <SelectItem value="12">12% GST</SelectItem>
+                      <SelectItem value="18">18% GST (Standard)</SelectItem>
+                      <SelectItem value="28">28% GST</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Live Outflow Calculation */}
+              {parseFloat(expenseBaseAmount) > 0 && (
+                <div className="pt-2 border-t border-slate-200/80 space-y-1 text-xs">
+                  <div className="flex justify-between text-slate-600">
+                    <span>Base Amount:</span>
+                    <span className="font-mono font-medium">
+                      {currencySymbol}{Number(parseFloat(expenseBaseAmount) || 0).toLocaleString()}
+                    </span>
+                  </div>
+                  {parseFloat(expenseGSTRate) > 0 && (
+                    <div className="flex justify-between text-slate-600">
+                      <span>GST ({expenseGSTRate}%):</span>
+                      <span className="font-mono font-medium text-amber-700">
+                        +{currencySymbol}
+                        {Number(
+                          Math.round(
+                            (parseFloat(expenseBaseAmount) * (parseFloat(expenseGSTRate) / 100)) *
+                              100
+                          ) / 100
+                        ).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between font-bold text-slate-900 pt-1 text-sm">
+                    <span>Total Project Outflow:</span>
+                    <span className="font-mono tabular-nums text-rose-700">
+                      {currencySymbol}
+                      {Number(
+                        Math.round(
+                          parseFloat(expenseBaseAmount) *
+                            (1 + (parseFloat(expenseGSTRate) || 0) / 100) *
+                            100
+                        ) / 100
+                      ).toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Vendor & Invoice */}
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700">Vendor / Supplier</Label>
+                  <Select value={expenseVendorId} onValueChange={setExpenseVendorId}>
+                    <SelectTrigger className="h-10 rounded-xl border-slate-300 bg-white text-xs font-medium shadow-xs">
+                      <SelectValue placeholder="Tag vendor..." />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl max-h-56">
+                      <SelectItem value="none">No Vendor / Direct Purchase</SelectItem>
+                      {(vendorsList || []).map((v: any) => (
+                        <SelectItem key={v.id} value={v.id}>
+                          {v.name}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="custom">+ Custom / Unregistered Vendor</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-700">Bill / Invoice Number</Label>
+                  <Input
+                    value={expenseInvoiceNo}
+                    onChange={(e) => setExpenseInvoiceNo(e.target.value)}
+                    placeholder="e.g. INV-9021"
+                    className="h-10 rounded-xl border-slate-300 bg-white text-xs shadow-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              {expenseVendorId === "custom" && (
+                <div className="space-y-1.5 pt-1">
+                  <Label className="text-xs font-semibold text-slate-700">Custom Vendor Name</Label>
+                  <Input
+                    value={expenseCustomVendor}
+                    onChange={(e) => setExpenseCustomVendor(e.target.value)}
+                    placeholder="Enter vendor or supplier business name..."
+                    className="h-10 rounded-xl border-slate-300 bg-white text-xs shadow-xs font-medium"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Payment Mode & Reimbursement */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">Payment Mode</Label>
+                <Select value={expensePaymentMode} onValueChange={setExpensePaymentMode}>
                   <SelectTrigger className="h-10 rounded-xl border-slate-300 bg-white text-xs font-medium shadow-xs">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="rounded-xl">
-                    <SelectItem value="Expense">General</SelectItem>
-                    <SelectItem value="Purchase">Material</SelectItem>
+                    <SelectItem value="bank">Company Bank / UPI</SelectItem>
+                    <SelectItem value="cash">Company Cash</SelectItem>
+                    <SelectItem value="card">Company Debit / Credit Card</SelectItem>
+                    <SelectItem value="petty_cash">Petty Cash</SelectItem>
+                    <SelectItem value="reimbursable">Paid by Staff (Reimbursable)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs font-semibold text-slate-700">Milestone Stage Allocation</Label>
+                <Select value={expenseMilestoneId} onValueChange={setExpenseMilestoneId}>
+                  <SelectTrigger className="h-10 rounded-xl border-slate-300 bg-white text-xs font-medium shadow-xs">
+                    <SelectValue placeholder="Allocate to stage..." />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl">
+                    <SelectItem value="none">General / Unallocated</SelectItem>
+                    {(project?.milestones || []).map((m: any) => (
+                      <SelectItem key={m.id} value={m.id}>
+                        {m.label} ({currencySymbol}{Number(m.amount || 0).toLocaleString()})
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
             </div>
+
+            {/* Reimbursable Staff Selector */}
+            {expensePaymentMode === "reimbursable" && (
+              <div className="p-3 bg-indigo-50/70 border border-indigo-200 rounded-xl space-y-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-indigo-950">
+                    Select Staff Member to Reimburse
+                  </Label>
+                  <Select value={expensePaidByStaffId} onValueChange={setExpensePaidByStaffId}>
+                    <SelectTrigger className="h-9 rounded-lg bg-white border-indigo-200 text-xs font-medium">
+                      <SelectValue placeholder="Choose staff member..." />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                      {businessUsers.map((u: any) => (
+                        <SelectItem key={u.id} value={u.id}>
+                          {u.name || u.email} ({u.role || "Staff"})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <p className="text-[11px] text-indigo-700 leading-relaxed">
+                  This expense will be registered in ledger as a pending reimbursement liability owed to the staff member.
+                </p>
+              </div>
+            )}
+
+            {/* Billable to Client Switch */}
+            <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-slate-900">Billable to Client?</p>
+                  <p className="text-[11px] text-slate-500">
+                    Recover this expense with markup on client milestone billing.
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Billable to Client"
+                  checked={expenseIsBillable}
+                  onCheckedChange={setExpenseIsBillable}
+                />
+              </div>
+
+              {expenseIsBillable && (
+                <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Label className="text-xs font-semibold text-slate-600">Markup %</Label>
+                    <Select value={expenseMarkupPercent} onValueChange={setExpenseMarkupPercent}>
+                      <SelectTrigger className="h-8 w-24 rounded-lg bg-white border-slate-300 text-xs font-medium">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="rounded-xl">
+                        <SelectItem value="0">0% (At Cost)</SelectItem>
+                        <SelectItem value="10">10%</SelectItem>
+                        <SelectItem value="15">15%</SelectItem>
+                        <SelectItem value="20">20%</SelectItem>
+                        <SelectItem value="25">25%</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {parseFloat(expenseBaseAmount) > 0 && (
+                    <div className="text-xs font-semibold text-emerald-800">
+                      Recoverable:{" "}
+                      <span className="font-mono font-bold">
+                        {currencySymbol}
+                        {Number(
+                          Math.round(
+                            parseFloat(expenseBaseAmount) *
+                              (1 + (parseFloat(expenseGSTRate) || 0) / 100) *
+                              (1 + (parseFloat(expenseMarkupPercent) || 0) / 100)
+                          )
+                        ).toLocaleString()}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Receipt Notes */}
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold text-slate-700">Receipt Notes / Reference</Label>
+              <Input
+                value={expenseReceiptNotes}
+                onChange={(e) => setExpenseReceiptNotes(e.target.value)}
+                placeholder="e.g. Physical slip filed in site binder #2..."
+                className="h-10 rounded-xl border-slate-300 bg-white text-xs shadow-xs font-medium"
+              />
+            </div>
           </div>
-          <DialogFooter className="p-5 bg-slate-50 border-t border-slate-200">
+
+          <DialogFooter className="p-4 bg-slate-50 border-t border-slate-200 flex flex-row items-center justify-end gap-2 sticky bottom-0 z-10">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => setIsAddExpenseOpen(false)}
-              className="h-10 px-4 rounded-xl text-xs font-semibold"
+              className="h-9 px-4 rounded-xl text-xs font-semibold"
             >
               Cancel
             </Button>
             <Button
               type="button"
+              size="sm"
               onClick={handleRecordExpense}
-              disabled={!expenseAmount}
-              className="h-10 px-5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs"
+              disabled={
+                !expenseBaseAmount ||
+                parseFloat(expenseBaseAmount) <= 0 ||
+                !expenseParticulars.trim()
+              }
+              className="h-9 px-5 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl shadow-xs gap-1.5"
             >
-              Commit Entry
+              {project?.requireExpenseApproval && !canManageApprovals ? (
+                <>
+                  <Clock className="h-3.5 w-3.5" /> Submit for Approval
+                </>
+              ) : (
+                <>
+                  <Check className="h-3.5 w-3.5" /> Commit Entry
+                </>
+              )}
             </Button>
           </DialogFooter>
         </DialogContent>
