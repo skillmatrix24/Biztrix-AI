@@ -36,25 +36,17 @@ import {
   useFirestore,
   useDoc,
   useMemoFirebase,
-  updateDocumentNonBlocking,
-  useCollection,
-  addDocumentNonBlocking,
 } from "@/firebase";
-import {
-  doc,
-  serverTimestamp,
-  collection,
-  query,
-  orderBy,
-  where,
-  getDoc,
-  getDocs,
-  limit,
-} from "firebase/firestore";
+import { doc } from "firebase/firestore";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "@/hooks/use-toast";
 import { getBusinessIdBySlug } from "@/app/actions/p0-migration";
+import {
+  verifyAndTrackComplaintAction,
+  submitComplaintChatAction,
+  submitComplaintFeedbackAction,
+} from "@/app/actions/public-service-actions";
 
 const STATUS_CONFIG: Record<
   string,
@@ -123,10 +115,12 @@ export default function PublicComplaintTrackingPage(props: {
 
   const [businessId, setBusinessId] = useState<string | null>(null);
   const [ticket, setTicket] = useState<any>(null);
-  const [isSearching, setIsSearching] = useState(true);
+  const [timeline, setTimeline] = useState<any[]>([]);
+  const [assignedMembers, setAssignedMembers] = useState<any[]>([]);
   const [isVerified, setIsVerified] = useState(false);
   const [verifyPhone, setVerifyPhone] = useState("");
   const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
 
   const [chatRequest, setChatRequest] = useState("");
   const [isSubmittingChat, setIsSubmittingChat] = useState(false);
@@ -148,39 +142,52 @@ export default function PublicComplaintTrackingPage(props: {
     resolveId();
   }, [paramId]);
 
-  useEffect(() => {
-    async function findTicket() {
-      if (!businessId || !ticketId) return;
-      const docRef = doc(
-        firestore,
-        "businesses",
-        businessId,
-        "complaints",
-        ticketId
-      );
-      const snap = await getDoc(docRef);
-      if (snap.exists()) {
-        setTicket({ ...snap.data(), id: snap.id });
-      }
-      setIsSearching(false);
-    }
-    if (businessId) findTicket();
-  }, [businessId, ticketId, firestore]);
-
-  const handleVerify = () => {
-    if (!ticket) return;
-    setIsVerifying(true);
-    if (ticket.customerPhone?.includes(verifyPhone) && verifyPhone.length >= 4) {
-      setIsVerified(true);
-      toast({ title: "Identity Verified" });
-    } else {
+  const handleVerify = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!businessId || !ticketId) return;
+    const cleanDigits = verifyPhone.replace(/\D/g, "").slice(-10);
+    if (cleanDigits.length < 10) {
       toast({
         variant: "destructive",
-        title: "Verification Failed",
-        description: "Phone number does not match the ticket record.",
+        title: "Invalid Phone Number",
+        description: "Please enter your 10-digit registered mobile number.",
       });
+      return;
     }
-    setIsVerifying(false);
+
+    setIsVerifying(true);
+    setVerificationError(null);
+    try {
+      const res = await verifyAndTrackComplaintAction({
+        businessId,
+        ticketId,
+        phone: cleanDigits,
+      });
+
+      if (res.success && res.ticket) {
+        setTicket(res.ticket);
+        setTimeline(res.timeline || []);
+        setAssignedMembers(res.assignedMembers || []);
+        setIsVerified(true);
+        toast({ title: "Identity Verified", description: `Viewing Ticket ${res.ticket.ticketId}` });
+      } else {
+        setVerificationError(res.error || "Phone number does not match this ticket record.");
+        toast({
+          variant: "destructive",
+          title: "Verification Failed",
+          description: res.error || "Phone number does not match the ticket record.",
+        });
+      }
+    } catch (err: any) {
+      setVerificationError(err.message || "An unexpected error occurred during verification.");
+      toast({
+        variant: "destructive",
+        title: "Verification Error",
+        description: err.message || "Failed to verify ticket access.",
+      });
+    } finally {
+      setIsVerifying(false);
+    }
   };
 
   const bizRef = useMemoFirebase(
@@ -189,143 +196,80 @@ export default function PublicComplaintTrackingPage(props: {
   );
   const { data: business } = useDoc<any>(bizRef);
 
-  const timelineQuery = useMemoFirebase(
-    () =>
-      businessId && ticket?.id
-        ? query(
-            collection(
-              firestore,
-              "businesses",
-              businessId,
-              "complaints",
-              ticket.id,
-              "timeline"
-            ),
-            orderBy("timestamp", "asc")
-          )
-        : null,
-    [firestore, businessId, ticket?.id]
-  );
-  const { data: timelineData } = useCollection<any>(timelineQuery);
-  const timeline = timelineData || [];
-
-  const assignedUsersQuery = useMemoFirebase(() => {
-    if (!businessId || !ticket) return null;
-    const ids = Array.isArray(ticket.assignedTo)
-      ? ticket.assignedTo
-      : typeof ticket.assignedTo === "string"
-        ? [ticket.assignedTo]
-        : [];
-    if (ids.length === 0) return null;
-    return query(collection(firestore, "users"), where("id", "in", ids));
-  }, [firestore, businessId, ticket?.assignedTo]);
-  const { data: assignedMembersData } = useCollection<any>(assignedUsersQuery);
-  const assignedMembers = assignedMembersData || [];
-
-  const handleFeedbackSubmit = () => {
+  const handleFeedbackSubmit = async () => {
     if (!rating || !ticket || !businessId) return;
     setIsSubmittingFeedback(true);
-    const docRef = doc(
-      firestore,
-      "businesses",
-      businessId,
-      "complaints",
-      ticket.id
-    );
-    updateDocumentNonBlocking(docRef, {
-      rating,
-      feedback: feedbackText,
-      feedbackAt: new Date().toISOString(),
-    });
-    setTicket({ ...ticket, rating, feedback: feedbackText });
-    setIsSubmittingFeedback(false);
-    toast({ title: "Thank You!", description: "Your feedback has been saved." });
+    try {
+      const cleanDigits = verifyPhone.replace(/\D/g, "").slice(-10);
+      const res = await submitComplaintFeedbackAction({
+        businessId,
+        ticketId: ticket.id || ticketId,
+        phone: cleanDigits,
+        rating,
+        feedbackText,
+      });
+      if (res.success) {
+        setTicket({ ...ticket, rating, feedback: feedbackText });
+        toast({ title: "Thank You!", description: "Your feedback has been saved." });
+      } else {
+        toast({ variant: "destructive", title: "Feedback Error", description: res.error });
+      }
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Submission Failed", description: err.message });
+    } finally {
+      setIsSubmittingFeedback(false);
+    }
   };
 
-  const handleSubmitChat = () => {
+  const handleSubmitChat = async () => {
     if (!chatRequest.trim() || !businessId || !ticket) return;
     setIsSubmittingChat(true);
-
-    const timelineRef = collection(
-      firestore,
-      "businesses",
-      businessId,
-      "complaints",
-      ticket.id,
-      "timeline"
-    );
-    addDocumentNonBlocking(timelineRef, {
-      action: chatRequest,
-      by: ticket.customerName || "Customer",
-      role: "customer",
-      timestamp: new Date().toISOString(),
-    });
-
-    const assignedIds = Array.isArray(ticket.assignedTo)
-      ? ticket.assignedTo
-      : typeof ticket.assignedTo === "string"
-        ? [ticket.assignedTo]
-        : [];
-    if (assignedIds.length > 0) {
-      assignedIds.forEach((uid: string) => {
-        if (!uid) return;
-        addDocumentNonBlocking(
-          collection(firestore, "businesses", businessId, "notifications"),
-          {
-            businessId,
-            recipientId: uid,
-            title: `Update on Ticket ${ticket.ticketId}`,
-            message: `${ticket.customerName}: ${chatRequest.substring(0, 50)}...`,
-            type: "message",
-            isRead: false,
-            createdAt: serverTimestamp(),
-          }
-        );
+    try {
+      const cleanDigits = verifyPhone.replace(/\D/g, "").slice(-10);
+      const res = await submitComplaintChatAction({
+        businessId,
+        ticketId: ticket.id || ticketId,
+        phone: cleanDigits,
+        message: chatRequest.trim(),
       });
+      if (res.success) {
+        setTimeline((prev: any[]) => [
+          ...prev,
+          {
+            id: `local_${Date.now()}`,
+            action: chatRequest.trim(),
+            by: ticket.customerName || "Customer",
+            role: "customer",
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+        setChatRequest("");
+        toast({ title: "Message Sent", description: "Our support team has been notified." });
+      } else {
+        toast({ variant: "destructive", title: "Message Failed", description: res.error });
+      }
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Chat Error", description: err.message });
+    } finally {
+      setIsSubmittingChat(false);
     }
-
-    setChatRequest("");
-    setIsSubmittingChat(false);
-    toast({ title: "Message Sent" });
   };
 
-  if (isSearching) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <Loader2 className="h-8 w-8 animate-spin text-slate-500" />
-      </div>
-    );
-  }
-
-  if (!ticket) {
-    return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 p-6 text-center">
-        <div className="h-12 w-12 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center mb-4">
-          <ShieldAlert className="h-6 w-6 text-rose-600" />
-        </div>
-        <h1 className="text-xl font-bold text-slate-900">Ticket Not Found</h1>
-        <Button asChild variant="outline" className="mt-4 rounded-xl border-slate-200">
-          <Link href="/">Return Home</Link>
-        </Button>
-      </div>
-    );
-  }
-
-  if (!isVerified) {
+  if (!isVerified || !ticket) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4 sm:p-6 text-center">
-        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm">
           <div className="p-6 sm:p-8 bg-slate-900 text-white text-center">
             <div className="h-12 w-12 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center mx-auto mb-4">
               <Lock className="h-6 w-6 text-white" />
             </div>
             <h1 className="text-xl font-bold">Verify Ticket Access</h1>
             <p className="text-xs text-slate-300 mt-1">
-              Enter your registered phone number to view Ticket{" "}
-              <span className="font-mono">{ticket.ticketId}</span>
+              Enter your registered phone number to verify and view Ticket{" "}
+              <span className="font-mono">{ticketId}</span>
             </p>
           </div>
-          <div className="p-6 sm:p-8 space-y-5 text-left">
+          <form onSubmit={handleVerify} className="p-6 sm:p-8 space-y-5 text-left">
             <div className="space-y-2">
               <Label className="text-xs font-semibold text-slate-700">
                 Registered Phone Number
@@ -334,22 +278,28 @@ export default function PublicComplaintTrackingPage(props: {
                 type="tel"
                 value={verifyPhone}
                 onChange={(e) => setVerifyPhone(e.target.value)}
-                placeholder="91XXXXXXXX"
+                placeholder="10-digit mobile number"
+                maxLength={15}
                 className="h-11 rounded-xl bg-slate-50 border-slate-200 text-base font-bold font-mono tabular-nums text-center"
               />
+              {verificationError && (
+                <p className="text-xs text-rose-600 font-medium mt-1">
+                  {verificationError}
+                </p>
+              )}
             </div>
             <Button
-              onClick={handleVerify}
-              disabled={isVerifying || verifyPhone.length < 4}
+              type="submit"
+              disabled={isVerifying || verifyPhone.replace(/\D/g, "").length < 10}
               className="w-full h-11 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm rounded-xl"
             >
               {isVerifying ? (
                 <Loader2 className="animate-spin h-4 w-4" />
               ) : (
-                "Verify Identity"
+                "Verify Identity & Track Ticket"
               )}
             </Button>
-          </div>
+          </form>
         </div>
       </div>
     );

@@ -144,7 +144,7 @@ export async function getStorefrontSeoData(businessId: string): Promise<Storefro
     } catch (adminErr: any) {
       if (!isPermissionDeniedError(adminErr)) throw adminErr;
       const [bizSnap, websiteSnap] = await Promise.all([
-        restGetDoc(`businesses/${businessId}`),
+        restGetDoc(`publicBusinesses/${businessId}`).then(s => s.exists ? s : restGetDoc(`businesses/${businessId}`)).catch(() => restGetDoc(`businesses/${businessId}`)),
         restGetDoc(`businesses/${businessId}/websites/main`)
       ]);
       bizExists = bizSnap.exists;

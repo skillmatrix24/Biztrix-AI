@@ -25,6 +25,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Separator } from "@/components/ui/separator";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Checkbox } from "@/components/ui/checkbox";
+import { recordTermsAcceptanceAction } from "@/app/actions/consent-actions";
+import { COMPLIANCE_CONSTANTS } from "@/lib/compliance-constants";
 import {
   useAuth,
   useFirestore,
@@ -70,6 +73,7 @@ export default function SignupPage() {
     businessName: "",
   });
   const [showPassword, setShowPassword] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -152,6 +156,24 @@ export default function SignupPage() {
         if (result && result.user) {
           setLoading(true);
           const googleUser = result.user;
+          try {
+            const idToken = await googleUser.getIdToken();
+            const wasAccepted =
+              typeof window !== "undefined" &&
+              sessionStorage.getItem("biztrix_signup_terms_accepted") === "true";
+            if (wasAccepted) {
+              await recordTermsAcceptanceAction({
+                idToken,
+                termsAccepted: true,
+                termsVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+                privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
+                source: "google_signup",
+              });
+              sessionStorage.removeItem("biztrix_signup_terms_accepted");
+            }
+          } catch (tErr) {
+            console.warn("Google redirect terms acceptance logging notice:", tErr);
+          }
           await provisionUser(
             googleUser.uid,
             googleUser.email || "",
@@ -447,6 +469,11 @@ export default function SignupPage() {
           businessName: targetBizName || "Workspace",
           role: assignedRole,
           status: "active",
+          termsAccepted: true,
+          termsVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+          privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
+          termsAcceptedAt: new Date().toISOString(),
+          termsAcceptedSource: isInviteFlow ? "invite_acceptance" : "email_signup",
           claimedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -474,6 +501,11 @@ export default function SignupPage() {
         role: "admin",
         createdAt: new Date().toISOString(),
         status: "active",
+        termsAccepted: true,
+        termsVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+        privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
+        termsAcceptedAt: new Date().toISOString(),
+        termsAcceptedSource: "email_signup",
         dashboardLayout: [
           { id: "hero", label: "AI Slate", enabled: true, order: 0 },
           { id: "pulse", label: "Daily Pulse", enabled: true, order: 1 },
@@ -508,8 +540,19 @@ export default function SignupPage() {
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
     setError(null);
+
+    if (!termsAccepted) {
+      setError("You must accept the Terms & Conditions and acknowledge the Privacy Policy to create a workspace.");
+      toast({
+        variant: "destructive",
+        title: "Terms Acceptance Required",
+        description: "Please check the box confirming your agreement to the Terms & Conditions and Privacy Policy.",
+      });
+      return;
+    }
+
+    setLoading(true);
 
     try {
       const userCredential = await initiateEmailSignUp(
@@ -517,6 +560,21 @@ export default function SignupPage() {
         formData.email,
         formData.password
       );
+
+      // Record statutory Terms acceptance in append-only audit trail
+      try {
+        const idToken = await userCredential.user.getIdToken();
+        await recordTermsAcceptanceAction({
+          idToken,
+          termsAccepted: true,
+          termsVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+          privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
+          source: isInviteFlow ? "invite_acceptance" : "email_signup",
+        });
+      } catch (tErr) {
+        console.warn("Terms recording audit notice:", tErr);
+      }
+
       await provisionUser(
         userCredential.user.uid,
         formData.email,
@@ -542,8 +600,23 @@ export default function SignupPage() {
   };
 
   const handleGoogleSignup = async () => {
-    setLoading(true);
     setError(null);
+
+    if (!termsAccepted) {
+      setError("Please accept the Terms & Conditions and acknowledge the Privacy Policy before continuing with Google.");
+      toast({
+        variant: "destructive",
+        title: "Terms Acceptance Required",
+        description: "You must check the agreement box before registering with Google.",
+      });
+      return;
+    }
+
+    setLoading(true);
+    if (typeof window !== "undefined") {
+      sessionStorage.setItem("biztrix_signup_terms_accepted", "true");
+    }
+
     try {
       const result = await initiateGoogleSignIn(auth);
       if (!result) {
@@ -551,6 +624,24 @@ export default function SignupPage() {
         return;
       }
       const googleUser = result.user;
+
+      // Record statutory Terms acceptance in append-only audit trail
+      try {
+        const idToken = await googleUser.getIdToken();
+        await recordTermsAcceptanceAction({
+          idToken,
+          termsAccepted: true,
+          termsVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+          privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
+          source: "google_signup",
+        });
+        if (typeof window !== "undefined") {
+          sessionStorage.removeItem("biztrix_signup_terms_accepted");
+        }
+      } catch (tErr) {
+        console.warn("Google terms recording audit notice:", tErr);
+      }
+
       await provisionUser(
         googleUser.uid,
         googleUser.email || "",
@@ -781,6 +872,49 @@ export default function SignupPage() {
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
+                  </div>
+                </div>
+
+                {/* Explicit Terms & Conditions Acceptance and Privacy Policy Notice */}
+                <div className="pt-1 pb-1">
+                  <div className="flex items-start space-x-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-left">
+                    <Checkbox
+                      id="signup-terms"
+                      checked={termsAccepted}
+                      onCheckedChange={(checked) => setTermsAccepted(checked === true)}
+                      className="mt-0.5 rounded-md border-slate-300"
+                    />
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="signup-terms"
+                        className="text-xs text-slate-700 leading-relaxed font-normal cursor-pointer select-none block"
+                      >
+                        I agree to the{" "}
+                        <Link
+                          href="/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-slate-900 underline hover:text-primary"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Terms &amp; Conditions
+                        </Link>{" "}
+                        and acknowledge the{" "}
+                        <Link
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-slate-900 underline hover:text-primary"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Privacy Policy
+                        </Link>
+                        .
+                      </Label>
+                      <p className="text-[11px] text-slate-500 leading-tight">
+                        Account creation requires Terms agreement (v{COMPLIANCE_CONSTANTS.TERMS_VERSION}). Promotional marketing consent is not required and is managed separately.
+                      </p>
+                    </div>
                   </div>
                 </div>
 

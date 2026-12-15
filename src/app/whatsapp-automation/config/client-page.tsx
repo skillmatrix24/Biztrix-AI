@@ -35,7 +35,7 @@ import { useFirestore, useUser, useDoc, useMemoFirebase, updateDocumentNonBlocki
 import { doc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { sendWhatsAppTemplate, listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { sendWhatsAppTemplate, listWhatsAppTemplates, saveWhatsAppConfigAction } from "@/app/actions/whatsapp-actions";
 
 const LANGUAGES = [
   { id: "en_IN", label: "English (India)" },
@@ -50,6 +50,8 @@ export default function WhatsAppConfigPage() {
   const [isVerifying, setIsVerifying] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testPhone, setTestPhone] = useState("");
+  const [localToken, setLocalToken] = useState("");
+  const [isSavingToken, setIsSavingToken] = useState(false);
 
   const [templates, setTemplates] = useState<any[]>([]);
   const [selectedTestTemplate, setSelectedTestTemplate] = useState("hello_world");
@@ -73,7 +75,7 @@ export default function WhatsAppConfigPage() {
     provider: "Meta Cloud API",
     phoneId: "",
     wabaId: "",
-    accessToken: "",
+    hasToken: false,
     isVerified: false,
     welcomeTemplateName: "welcome_member",
     welcomeLanguageCode: "en_IN",
@@ -90,11 +92,11 @@ export default function WhatsAppConfigPage() {
   };
 
   const syncTemplates = async () => {
-    if (!waConfig?.wabaId || !waConfig?.accessToken) return;
+    if (!waConfig?.wabaId || !businessId) return;
     try {
       const result = await listWhatsAppTemplates({
+        businessId,
         wabaId: waConfig.wabaId,
-        accessToken: waConfig.accessToken,
       });
       if (result.success) {
         setTemplates(result.templates || []);
@@ -108,7 +110,7 @@ export default function WhatsAppConfigPage() {
     if (waConfig.isVerified) {
       syncTemplates();
     }
-  }, [waConfig.isVerified]);
+  }, [waConfig.isVerified, businessId]);
 
   const handleUpdateWA = (key: string, value: any) => {
     if (!isAdmin || !businessRef) return;
@@ -121,12 +123,43 @@ export default function WhatsAppConfigPage() {
     });
   };
 
+  const handleSaveToken = async (tokenValue: string) => {
+    if (!isAdmin || !tokenValue.trim() || !businessId) return;
+    if (!user) {
+      toast({ variant: "destructive", title: "Authentication Required", description: "You must be signed in to save credentials." });
+      return;
+    }
+    setIsSavingToken(true);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await saveWhatsAppConfigAction({
+        idToken,
+        businessId,
+        config: { accessToken: tokenValue.trim() },
+      });
+      if (res.success) {
+        setLocalToken("");
+        toast({
+          title: "Token Saved Securely",
+          description: "WhatsApp access token stored in private server vault.",
+        });
+      } else {
+        toast({ variant: "destructive", title: "Save Failed", description: res.error });
+      }
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Error", description: e?.message || "Failed to save token" });
+    } finally {
+      setIsSavingToken(false);
+    }
+  };
+
   const verifyConnection = () => {
-    if (!waConfig.accessToken || !waConfig.phoneId) {
+    const hasToken = Boolean(business?.whatsappApiConfig?.hasToken || waConfig?.hasToken || localToken);
+    if (!hasToken || !waConfig.phoneId) {
       toast({
         variant: "destructive",
         title: "Configuration Incomplete",
-        description: "Please enter Access Token and Phone ID before verifying.",
+        description: "Please enter Phone ID and ensure Access Token is saved before verifying.",
       });
       return;
     }
@@ -181,7 +214,8 @@ export default function WhatsAppConfigPage() {
       }
 
       await sendWhatsAppTemplate(
-        { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        businessId,
+        { phoneId: waConfig.phoneId },
         testPhone,
         selectedTestTemplate,
         lang,
@@ -274,17 +308,30 @@ export default function WhatsAppConfigPage() {
                 <Label htmlFor="wa-token" className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
                   <Key className="h-3.5 w-3.5 text-slate-500" /> Permanent Access Token
                 </Label>
-                <Input
-                  id="wa-token"
-                  type="password"
-                  value={waConfig.accessToken || ""}
-                  onChange={(e) => handleUpdateWA("accessToken", e.target.value)}
-                  placeholder="EAA..."
-                  className="h-10 rounded-xl font-mono text-xs"
-                />
+                <div className="flex gap-2">
+                  <Input
+                    id="wa-token"
+                    type="password"
+                    value={localToken}
+                    onChange={(e) => setLocalToken(e.target.value)}
+                    placeholder={business?.whatsappApiConfig?.hasToken || waConfig.isVerified ? "•••••••••••••••••••••••• (Stored in Secure Vault)" : "Paste Meta System User Token (EAA...)"}
+                    className="h-10 rounded-xl font-mono text-xs flex-1"
+                  />
+                  {localToken && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleSaveToken(localToken)}
+                      disabled={isSavingToken}
+                      className="h-10 px-4 rounded-xl text-xs font-semibold"
+                    >
+                      {isSavingToken ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save Token"}
+                    </Button>
+                  )}
+                </div>
                 <p className="text-xs text-slate-500 flex items-center gap-1.5 pt-0.5">
-                  <ShieldAlert className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-                  Use a Meta System User permanent token rather than a temporary 24-hour token.
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                  Stored in server-only credentials vault (`privateConfig/whatsapp`). Plaintext token is never returned to browser clients.
                 </p>
               </div>
 

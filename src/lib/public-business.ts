@@ -1,5 +1,6 @@
 import { initializeAdmin } from "@/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
+import { isPermissionDeniedError, restGetDoc } from "@/firebase/firestore-rest";
 
 export interface PublicBusinessProjection {
   id: string;
@@ -72,6 +73,9 @@ export async function syncPublicBusinessProjection(businessId: string): Promise<
 
     return { success: true, projection };
   } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      return { success: false, error: "Admin IAM permissions required for projection sync" };
+    }
     console.error(`[syncPublicBusinessProjection] Error syncing ${cleanId}:`, err);
     return { success: false, error: err.message || "Failed to sync public projection" };
   }
@@ -79,14 +83,14 @@ export async function syncPublicBusinessProjection(businessId: string): Promise<
 
 /**
  * Reads the public sanitized business projection using Admin SDK.
- * If not yet created, generates it on-the-fly and returns the sanitized payload.
+ * If not yet created or if Admin SDK lacks IAM permissions, reads via REST client.
  */
 export async function getPublicBusinessProjection(businessId: string): Promise<PublicBusinessProjection | null> {
   if (!businessId || typeof businessId !== "string") return null;
   const cleanId = businessId.trim();
-  const { db } = initializeAdmin();
 
   try {
+    const { db } = initializeAdmin();
     const docSnap = await db.collection("publicBusinesses").doc(cleanId).get();
     if (docSnap.exists) {
       return docSnap.data() as PublicBusinessProjection;
@@ -95,7 +99,20 @@ export async function getPublicBusinessProjection(businessId: string): Promise<P
     // Auto-sync on first access
     const res = await syncPublicBusinessProjection(cleanId);
     return res.projection || null;
-  } catch (err) {
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      try {
+        const restSnap = await restGetDoc(`publicBusinesses/${cleanId}`);
+        if (restSnap.exists) {
+          return restSnap.data() as PublicBusinessProjection;
+        }
+      } catch (restErr: any) {
+        if (!isPermissionDeniedError(restErr)) {
+          console.warn(`[getPublicBusinessProjection] REST fallback notice for ${cleanId}:`, restErr?.message || restErr);
+        }
+      }
+      return null;
+    }
     console.error(`[getPublicBusinessProjection] Error reading ${cleanId}:`, err);
     return null;
   }

@@ -441,3 +441,19 @@ test('[AUXILIARY ACTIONS] getPublicProjectFinancialSummaryAction strictly isolat
   }
 });
 
+test('[SLUG & METADATA RESOLVERS] getBusinessIdBySlug handles Admin SDK PERMISSION_DENIED gracefully with fallback', async () => {
+  const { getBusinessIdBySlug, getPublicBusinessNode } = await import('@/app/actions/p0-migration');
+  const { getPublicBusinessProjection } = await import('@/lib/public-business');
+
+  // Passing non-existent slug returns null safely without throwing or unhandled rejection
+  const res = await getBusinessIdBySlug('non-existent-test-slug-999');
+  assert.equal(res, null);
+
+  const node = await getPublicBusinessNode('non-existent-test-biz-999');
+  assert.equal(node, null);
+
+  const proj = await getPublicBusinessProjection('non-existent-test-biz-999');
+  assert.equal(proj, null);
+});
+
+

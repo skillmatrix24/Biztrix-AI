@@ -432,6 +432,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "amount", "category", "frequency", "status"]
+    },
+    "ConsentRecord": {
+      "title": "Consent Record",
+      "type": "object",
+      "description": "Statutory append-only consent audit trail (DPDP Act 2023 & IT Act 2000).",
+      "properties": {
+        "id": { "type": "string" },
+        "businessId": { "type": "string" },
+        "targetId": { "type": "string" },
+        "phone": { "type": "string" },
+        "purpose": { "type": "string" },
+        "actionType": { "type": "string", "enum": ["granted", "withdrawn", "updated"] },
+        "status": { "type": "string", "enum": ["opted_in", "opted_out", "granted", "withdrawn"] },
+        "policyVersion": { "type": "string" },
+        "source": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "targetId", "purpose", "actionType", "status", "policyVersion", "createdAt"]
     }
   },
   "auth": {
@@ -543,6 +564,10 @@
     "/businesses/{businessId}/fixedExpenses/{expenseId}": {
       "schema": "#/backend/entities/FixedExpense",
       "description": "Legacy recurring fixed commitments registry."
+    },
+    "/businesses/{businessId}/consentRecords/{recordId}": {
+      "schema": "#/backend/entities/ConsentRecord",
+      "description": "Statutory append-only consent audit trail (DPDP Act 2023)."
     }
   }
 }

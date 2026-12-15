@@ -8,6 +8,7 @@
 import { initializeFirebase } from '@/firebase';
 import { initializeAdmin } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
+import { isPermissionDeniedError, restGetDoc, restQueryCollection } from '@/firebase/firestore-rest';
 import { verifyPlatformOwnerToken } from '@/app/actions/cleanup-actions';
 import { syncPublicBusinessProjection, getPublicBusinessProjection } from '@/lib/public-business';
 import { 
@@ -471,108 +472,204 @@ export async function executeComprehensiveMigrationAndPurgeAction(options?: {
   }
 }
 
+let adminAccessUnavailable = false;
+
 /**
  * PRIVILEGED METADATA RESOLVERS (Phase 16)
  * Returns non-secret business info for public pages when rules block direct read.
+ * Gracefully falls back to publicBusinesses and websites/main via REST client.
  */
 export async function getPublicBusinessNode(businessId: string) {
   if (!businessId || typeof businessId !== 'string') return null;
   const cleanId = businessId.trim();
 
+  if (!adminAccessUnavailable) {
+    try {
+      const { db } = initializeAdmin();
+      const bizRef = db.collection('businesses').doc(cleanId);
+      const webRef = db.collection('businesses').doc(cleanId).collection('websites').doc('main');
+
+      const [snap, webSnap] = await Promise.all([bizRef.get(), webRef.get()]);
+      if (snap.exists) {
+        const data = snap.data() || {};
+        const webData = webSnap.exists ? webSnap.data() || {} : {};
+
+        // Auto-sync publicBusinesses projection
+        syncPublicBusinessProjection(cleanId).catch((err) => {
+          console.warn('[getPublicBusinessNode] background projection sync warning:', err);
+        });
+
+        return {
+          id: snap.id,
+          name: webData.storeName || data.name || 'Store',
+          businessName: data.name || 'Business',
+          address: webData.storeAddress || data.publicAddress || data.address || '',
+          phone: webData.contactPhone || data.publicPhone || '',
+          email: webData.contactEmail || data.publicEmail || '',
+          status: data.status || 'trial',
+          websiteStatus: webData.status || null,
+          currency: data.currency || 'INR',
+          logoUrl: webData.logoUrl || data.logoUrl || '',
+          faviconUrl: webData.faviconUrl || data.faviconUrl || '',
+          gstMode: data.gstMode || 'exclusive',
+          defaultGstRate: typeof data.defaultGstRate === 'number' ? data.defaultGstRate : 18,
+          cardConfig: data.cardConfig,
+          offerGroups: data.offerGroups || [],
+          slug: webData.slug || data.slug || null,
+          websiteConfig: webSnap.exists
+            ? {
+                storeName: webData.storeName || data.name || '',
+                primaryColor: webData.primaryColor || '#0C83B3',
+                uiStyle: webData.uiStyle || 'modern',
+                whatsappOrderEnabled: webData.whatsappOrderEnabled ?? true,
+                codEnabled: webData.codEnabled ?? true,
+                showDiscount: webData.showDiscount ?? true,
+                logoUrl: webData.logoUrl || data.logoUrl || '',
+                faviconUrl: webData.faviconUrl || data.faviconUrl || '',
+                contactPhone: webData.contactPhone || data.publicPhone || '',
+                contactEmail: webData.contactEmail || data.publicEmail || '',
+                storeAddress: webData.storeAddress || data.publicAddress || data.address || '',
+                seoDescription: webData.seoDescription || '',
+                sections: Array.isArray(webData.sections) ? webData.sections : null,
+                status: webData.status || null,
+              }
+            : null,
+        };
+      }
+    } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        adminAccessUnavailable = true;
+      } else {
+        console.error(`[getPublicBusinessNode] Error fetching public node for ${cleanId}:`, err);
+        return null;
+      }
+    }
+  }
+
+  // Fallback: REST client read of publicBusinesses and websites/main
   try {
-    const { db } = initializeAdmin();
-    const bizRef = db.collection('businesses').doc(cleanId);
-    const webRef = db.collection('businesses').doc(cleanId).collection('websites').doc('main');
+    const [pubSnap, webSnap] = await Promise.all([
+      restGetDoc(`publicBusinesses/${cleanId}`),
+      restGetDoc(`businesses/${cleanId}/websites/main`),
+    ]);
 
-    const [snap, webSnap] = await Promise.all([bizRef.get(), webRef.get()]);
-    if (!snap.exists) return null;
+    if (!pubSnap.exists && !webSnap.exists) return null;
 
-    const data = snap.data() || {};
+    const pubData = pubSnap.exists ? pubSnap.data() || {} : {};
     const webData = webSnap.exists ? webSnap.data() || {} : {};
 
-    // Auto-sync publicBusinesses projection
-    syncPublicBusinessProjection(cleanId).catch((err) => {
-      console.warn('[getPublicBusinessNode] background projection sync warning:', err);
-    });
-
     return {
-      id: snap.id,
-      name: webData.storeName || data.name || 'Store',
-      businessName: data.name || 'Business',
-      address: webData.storeAddress || data.publicAddress || data.address || '',
-      phone: webData.contactPhone || data.publicPhone || '',
-      email: webData.contactEmail || data.publicEmail || '',
-      status: data.status || 'trial',
-      websiteStatus: webData.status || null,
-      currency: data.currency || 'INR',
-      logoUrl: webData.logoUrl || data.logoUrl || '',
-      faviconUrl: webData.faviconUrl || data.faviconUrl || '',
-      gstMode: data.gstMode || 'exclusive',
-      defaultGstRate: typeof data.defaultGstRate === 'number' ? data.defaultGstRate : 18,
-      cardConfig: data.cardConfig,
-      offerGroups: data.offerGroups || [],
-      slug: webData.slug || data.slug || null,
+      id: cleanId,
+      name: webData.storeName || pubData.name || 'Store',
+      businessName: pubData.businessName || pubData.name || 'Business',
+      address: webData.storeAddress || pubData.address || '',
+      phone: webData.contactPhone || pubData.phone || '',
+      email: webData.contactEmail || pubData.email || '',
+      status: pubData.status || 'trial',
+      websiteStatus: webData.status || pubData.websiteStatus || null,
+      currency: pubData.currency || 'INR',
+      logoUrl: webData.logoUrl || pubData.logoUrl || '',
+      faviconUrl: webData.faviconUrl || pubData.faviconUrl || '',
+      gstMode: pubData.gstMode || 'exclusive',
+      defaultGstRate: typeof pubData.defaultGstRate === 'number' ? pubData.defaultGstRate : 18,
+      cardConfig: undefined,
+      offerGroups: [],
+      slug: webData.slug || pubData.slug || null,
       websiteConfig: webSnap.exists
         ? {
-            storeName: webData.storeName || data.name || '',
+            storeName: webData.storeName || pubData.name || '',
             primaryColor: webData.primaryColor || '#0C83B3',
             uiStyle: webData.uiStyle || 'modern',
             whatsappOrderEnabled: webData.whatsappOrderEnabled ?? true,
             codEnabled: webData.codEnabled ?? true,
             showDiscount: webData.showDiscount ?? true,
-            logoUrl: webData.logoUrl || data.logoUrl || '',
-            faviconUrl: webData.faviconUrl || data.faviconUrl || '',
-            contactPhone: webData.contactPhone || data.publicPhone || '',
-            contactEmail: webData.contactEmail || data.publicEmail || '',
-            storeAddress: webData.storeAddress || data.publicAddress || data.address || '',
+            logoUrl: webData.logoUrl || pubData.logoUrl || '',
+            faviconUrl: webData.faviconUrl || pubData.faviconUrl || '',
+            contactPhone: webData.contactPhone || pubData.phone || '',
+            contactEmail: webData.contactEmail || pubData.email || '',
+            storeAddress: webData.storeAddress || pubData.address || '',
             seoDescription: webData.seoDescription || '',
             sections: Array.isArray(webData.sections) ? webData.sections : null,
             status: webData.status || null,
           }
         : null,
     };
-  } catch (err: any) {
-    console.error(`[getPublicBusinessNode] Error fetching public node for ${cleanId}:`, err);
+  } catch (restErr: any) {
+    if (!isPermissionDeniedError(restErr)) {
+      console.warn(`[getPublicBusinessNode] REST fallback error for ${cleanId}:`, restErr?.message || restErr);
+    }
     return null;
   }
 }
 
 /**
  * PRIVILEGED SLUG RESOLVER (Phase 2B + Storefront Sync)
- * Resolves businessId from a public slug across businesses root & websites collectionGroup.
+ * Resolves businessId from a public slug across businesses root & publicBusinesses projection.
+ * Gracefully falls back to Firestore REST client when Admin SDK lacks IAM permissions.
  */
 export async function getBusinessIdBySlug(slug: string): Promise<string | null> {
   const cleanSlug = String(slug || '').toLowerCase().trim();
   if (!cleanSlug) return null;
 
-  try {
-    const { db } = initializeAdmin();
+  // 1. Try privileged Admin SDK if access is available
+  if (!adminAccessUnavailable) {
+    try {
+      const { db } = initializeAdmin();
 
-    // 1. Check sanitized publicBusinesses projection first (fast, public, multi-tenant safe)
-    const pubSnap = await db.collection('publicBusinesses')
-      .where('slug', '==', cleanSlug)
-      .limit(1)
-      .get();
-    if (!pubSnap.empty) return pubSnap.docs[0].id;
+      // Check sanitized publicBusinesses projection first (fast, public, multi-tenant safe)
+      const pubSnap = await db.collection('publicBusinesses')
+        .where('slug', '==', cleanSlug)
+        .limit(1)
+        .get();
+      if (!pubSnap.empty) return pubSnap.docs[0].id;
 
-    // 2. Fallback: check businesses collection via Admin SDK
-    const bizSnap = await db.collection('businesses')
-      .where('slug', '==', cleanSlug)
-      .limit(1)
-      .get();
-    if (!bizSnap.empty) return bizSnap.docs[0].id;
+      // Fallback: check businesses collection via Admin SDK
+      const bizSnap = await db.collection('businesses')
+        .where('slug', '==', cleanSlug)
+        .limit(1)
+        .get();
+      if (!bizSnap.empty) return bizSnap.docs[0].id;
 
-    // 3. Fallback: resolve from websites collectionGroup via Admin SDK
-    const webSnap = await db.collectionGroup('websites')
-      .where('slug', '==', cleanSlug)
-      .limit(1)
-      .get();
-    if (!webSnap.empty) {
-      const pathParts = webSnap.docs[0].ref.path.split('/');
-      return pathParts[1] || null;
+      // Fallback: resolve from websites collectionGroup via Admin SDK
+      const webSnap = await db.collectionGroup('websites')
+        .where('slug', '==', cleanSlug)
+        .limit(1)
+        .get();
+      if (!webSnap.empty) {
+        const pathParts = webSnap.docs[0].ref.path.split('/');
+        return pathParts[1] || null;
+      }
+      return null;
+    } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        adminAccessUnavailable = true;
+      } else {
+        console.error('[getBusinessIdBySlug] lookup error:', err);
+        return null;
+      }
     }
-  } catch (err) {
-    console.error('[getBusinessIdBySlug] lookup error:', err);
+  }
+
+  // 2. Fallback: Firestore REST client (works seamlessly on Starter Tier & preview environments)
+  try {
+    // 2a. Check sanitized publicBusinesses projection via REST query
+    const pubDocs = await restQueryCollection('', 'publicBusinesses', {
+      where: [{ field: 'slug', op: 'EQUAL', value: cleanSlug }],
+      limit: 1,
+    });
+    if (pubDocs.length > 0) return pubDocs[0].id;
+
+    // 2b. Check if slug matches a direct document ID in publicBusinesses
+    const directPub = await restGetDoc(`publicBusinesses/${cleanSlug}`);
+    if (directPub.exists) return directPub.id;
+
+    // 2c. Direct check on businesses/{slug}/websites/main
+    const directWeb = await restGetDoc(`businesses/${cleanSlug}/websites/main`);
+    if (directWeb.exists) return cleanSlug;
+  } catch (restErr: any) {
+    if (!isPermissionDeniedError(restErr)) {
+      console.warn('[getBusinessIdBySlug] REST fallback notice:', restErr?.message || restErr);
+    }
   }
 
   return null;

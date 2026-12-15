@@ -5,7 +5,9 @@ import { NextResponse, type NextRequest } from 'next/server';
  * Handles both platform subdomains (*.biztrix.in) and external custom domains.
  */
 export function middleware(request: NextRequest) {
-  const hostname = request.headers.get('host') || '';
+  const forwardedHost = request.headers.get('x-forwarded-host');
+  const rawHost = forwardedHost || request.headers.get('host') || '';
+  const hostname = rawHost.split(':')[0].toLowerCase().trim();
   const url = request.nextUrl.clone();
 
   // 1. Resolve host metadata
@@ -17,10 +19,14 @@ export function middleware(request: NextRequest) {
     if (parts.length >= 3) {
       const slug = parts[0].toLowerCase();
       if (!['www', 'app', 'admin', 'api', 'shop', 'owner'].includes(slug)) {
-        if (url.pathname === '/') url.pathname = '/shop';
-        
         const requestHeaders = new Headers(request.headers);
         requestHeaders.set('x-biztrix-slug', slug);
+
+        if (url.pathname === '/') {
+          url.pathname = '/shop';
+          return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+        }
+        
         return NextResponse.next({ request: { headers: requestHeaders } });
       }
     }
@@ -31,11 +37,15 @@ export function middleware(request: NextRequest) {
   const isDevHost = hostname.includes('localhost') || hostname.includes('run.app') || hostname.includes('studio-');
   
   if (!isPlatformDomain && !isDevHost) {
-    if (url.pathname === '/') url.pathname = '/shop';
-    
     const requestHeaders = new Headers(request.headers);
     // Pass the full hostname for server-side custom domain lookup
-    requestHeaders.set('x-biztrix-custom-domain', hostname.toLowerCase());
+    requestHeaders.set('x-biztrix-custom-domain', hostname);
+
+    if (url.pathname === '/') {
+      url.pathname = '/shop';
+      return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+    }
+    
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 

@@ -748,7 +748,10 @@ export default function LeadsPage() {
           createdAt: new Date().toISOString(),
           customerType: lead.companyName || lead.gstin ? "B2B" : "Regular",
           creditBalance: 0,
-          whatsappOptIn: true,
+          whatsappOptIn: false,
+          whatsappConsentStatus: "unspecified",
+          whatsappConsentSource: "lead_conversion",
+          whatsappConsentTimestamp: new Date().toISOString(),
           updatedAt: serverTimestamp(),
         },
         { merge: true }

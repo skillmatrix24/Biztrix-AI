@@ -38,11 +38,10 @@ import {
   SelectTrigger, 
   SelectValue 
 } from "@/components/ui/select";
-import { updateDocumentNonBlocking, setDocumentNonBlocking } from "@/firebase";
-import { doc, serverTimestamp } from "firebase/firestore";
+import { updateDocumentNonBlocking, useUser } from "@/firebase";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { sendTestWhatsAppMessage, listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { sendTestWhatsAppMessage, listWhatsAppTemplates, saveWhatsAppConfigAction } from "@/app/actions/whatsapp-actions";
 import Link from "next/link";
 
 const LANGUAGES = [
@@ -61,6 +60,7 @@ interface IntegrationsTabProps {
 }
 
 export function IntegrationsTab({ businessId, business, businessRef, isAdmin, isTrialExpired }: IntegrationsTabProps) {
+  const { user } = useUser();
   const [isVerifying, setIsVerifying] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testPhone, setTestPhone] = useState("");
@@ -87,19 +87,31 @@ export function IntegrationsTab({ businessId, business, businessRef, isAdmin, is
     // Hardening: accessToken is intentionally NOT read from the doc to prevent client exposure
   }, [waConfig.phoneId, waConfig.wabaId, waConfig.welcomeTemplateName]);
 
-  const handleUpdateWA = (key: string, value: any) => {
+  const handleUpdateWA = async (key: string, value: any) => {
     if (!isAdmin || isTrialExpired || !businessRef) return;
     
-    // Hardening: Move accessToken to private document if updating
+    // Hardening: Save accessToken exclusively through privileged server action into privateConfig/whatsapp
     if (key === 'accessToken') {
-      const privateRef = doc(businessRef.firestore, 'businesses', businessId, 'privateConfig', 'whatsapp');
-      setDocumentNonBlocking(privateRef, { accessToken: value, updatedAt: serverTimestamp() }, { merge: true });
-      
-      // Update public document with a non-secret flag
-      updateDocumentNonBlocking(businessRef, {
-        "whatsappApiConfig.hasToken": true,
-        updatedAt: new Date().toISOString()
-      });
+      if (!user) {
+        toast({ variant: "destructive", title: "Authentication Required", description: "You must be signed in to save credentials." });
+        return;
+      }
+      try {
+        const idToken = await user.getIdToken();
+        const res = await saveWhatsAppConfigAction({
+          idToken,
+          businessId,
+          config: { accessToken: value },
+        });
+        if (res.success) {
+          setLocalToken("");
+          toast({ title: "WhatsApp Token Saved", description: "Stored securely in private server vault." });
+        } else {
+          toast({ variant: "destructive", title: "Save Failed", description: res.error });
+        }
+      } catch (err: any) {
+        toast({ variant: "destructive", title: "Save Error", description: err?.message || "Failed to save token" });
+      }
       return;
     }
 
@@ -124,9 +136,9 @@ export function IntegrationsTab({ businessId, business, businessRef, isAdmin, is
     }
     
     setIsVerifying(true);
-    setTimeout(() => {
+    setTimeout(async () => {
       setIsVerifying(false);
-      handleUpdateWA("isVerified", true);
+      await handleUpdateWA("isVerified", true);
       toast({ 
         title: "WhatsApp API Connected", 
         description: "Handshake verified server-side." 

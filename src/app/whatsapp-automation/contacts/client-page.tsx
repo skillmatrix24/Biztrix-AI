@@ -73,6 +73,16 @@ export default function GlobalContactHub() {
 
         syncedCustomerPhones.add(String(cData.phone).replace(/\D/g, "").slice(-10));
         const contactRef = doc(firestore, "businesses", businessId, "globalContacts", cData.phone);
+        
+        // Step 3A.2: Strictly preserve customer's affirmative marketing consent status (defaults to false if missing)
+        const hasConsent = cData.whatsappOptIn === true;
+        const consentPayload = {
+          whatsappOptIn: hasConsent,
+          whatsappConsentStatus: cData.whatsappConsentStatus || (hasConsent ? "opted_in" : "opted_out"),
+          ...(cData.whatsappConsentTimestamp ? { whatsappConsentTimestamp: cData.whatsappConsentTimestamp } : {}),
+          ...(cData.whatsappConsentSource ? { whatsappConsentSource: cData.whatsappConsentSource } : {}),
+        };
+
         batch.set(
           contactRef,
           {
@@ -83,6 +93,9 @@ export default function GlobalContactHub() {
             source: "customer",
             city: cData.city || "",
             tags: cData.tags || ["Customer"],
+            tenantId: businessId,
+            businessId: businessId,
+            ...consentPayload,
             updatedAt: serverTimestamp(),
             createdAt: cData.createdAt || serverTimestamp(),
           },
@@ -108,11 +121,22 @@ export default function GlobalContactHub() {
           if (!cData.phone) continue;
 
           const contactRef = doc(firestore, "businesses", businessId, "globalContacts", cData.phone);
+          const hasConsent = cData.whatsappOptIn === true;
+          const consentPayload = {
+            whatsappOptIn: hasConsent,
+            whatsappConsentStatus: cData.whatsappConsentStatus || (hasConsent ? "opted_in" : "opted_out"),
+            ...(cData.whatsappConsentTimestamp ? { whatsappConsentTimestamp: cData.whatsappConsentTimestamp } : {}),
+            ...(cData.whatsappConsentSource ? { whatsappConsentSource: cData.whatsappConsentSource } : {}),
+          };
+
           batch.set(
             contactRef,
             {
               source: "member",
               tags: Array.from(new Set([...(cData.tags || []), "Member"])),
+              tenantId: businessId,
+              businessId: businessId,
+              ...consentPayload,
             },
             { merge: true }
           );
@@ -145,6 +169,18 @@ export default function GlobalContactHub() {
           "globalContacts",
           cleanLeadPhone
         );
+
+        // Step 3A.2: Preserve genuine customer consent; for standalone leads, treat missing consent as false
+        const leadHasConsent = lData.whatsappOptIn === true;
+        const leadConsentPayload = alreadyCustomer
+          ? {}
+          : {
+              whatsappOptIn: leadHasConsent,
+              whatsappConsentStatus: lData.whatsappConsentStatus || (leadHasConsent ? "opted_in" : "unspecified"),
+              ...(lData.whatsappConsentTimestamp ? { whatsappConsentTimestamp: lData.whatsappConsentTimestamp } : {}),
+              ...(lData.whatsappConsentSource ? { whatsappConsentSource: lData.whatsappConsentSource } : {}),
+            };
+
         batch.set(
           contactRef,
           {
@@ -158,6 +194,9 @@ export default function GlobalContactHub() {
               ? Array.from(new Set(["Customer", ...leadTags]))
               : leadTags,
             leadId: lDoc.id,
+            tenantId: businessId,
+            businessId: businessId,
+            ...leadConsentPayload,
             updatedAt: serverTimestamp(),
             createdAt: lData.createdAt || serverTimestamp(),
           },

@@ -1102,7 +1102,7 @@ export function FunnelHomeClient() {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-10 text-left text-xs">
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-left text-xs">
               <div className="space-y-2.5">
                 <p className="font-semibold text-slate-900">Funnel</p>
                 <ul className="space-y-2 text-slate-600">
@@ -1134,7 +1134,7 @@ export function FunnelHomeClient() {
                   </li>
                   <li>
                     <Link href="/pricing" className="hover:text-slate-900">
-                      Pricing & Bundles
+                      Pricing &amp; Bundles
                     </Link>
                   </li>
                   <li>
@@ -1151,7 +1151,48 @@ export function FunnelHomeClient() {
               </div>
 
               <div className="space-y-2.5">
-                <p className="font-semibold text-slate-900">Access</p>
+                <p className="font-semibold text-slate-900">Legal &amp; Compliance</p>
+                <ul className="space-y-2 text-slate-600">
+                  <li>
+                    <Link href="/privacy" className="hover:text-slate-900">
+                      Privacy Policy
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/terms" className="hover:text-slate-900">
+                      Terms &amp; Conditions
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/refund" className="hover:text-slate-900">
+                      Refund Policy
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/dpa" className="hover:text-slate-900">
+                      Data Processing (DPA)
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/grievance" className="hover:text-slate-900">
+                      Grievance Redressal
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/cookies" className="hover:text-slate-900">
+                      Cookie Policy
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/data-deletion" className="hover:text-slate-900">
+                      Data Deletion
+                    </Link>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="font-semibold text-slate-900">Access &amp; Contact</p>
                 <ul className="space-y-2 text-slate-600">
                   <li>
                     <Link href="/login" className="hover:text-slate-900">
@@ -1163,14 +1204,22 @@ export function FunnelHomeClient() {
                       Reset Password
                     </Link>
                   </li>
+                  <li className="pt-2 text-[11px] text-slate-500">
+                    <p className="font-semibold text-slate-700">Entity Details:</p>
+                    <p>Skill Matrix (Sole Proprietorship)</p>
+                    <p>Dhamtari, Chhattisgarh, India</p>
+                    <p className="mt-1">
+                      <a href="mailto:support@biztrix.in" className="text-blue-600 underline">support@biztrix.in</a>
+                    </p>
+                  </li>
                 </ul>
               </div>
             </div>
           </div>
 
           <div className="mt-10 pt-6 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-            <p>© {new Date().getFullYear()} Biztrix AI Solutions. All rights reserved.</p>
-            <p>GST Billing · Multi-Tenant Security · Custom Domain Storefronts</p>
+            <p>© {new Date().getFullYear()} Skill Matrix. All rights reserved. Biztrix™ B2B Business OS.</p>
+            <p>GST Compliant · DPDP Act 2023 Ready · Multi-Tenant Logical Isolation</p>
           </div>
         </div>
       </footer>

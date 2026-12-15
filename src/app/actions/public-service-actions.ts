@@ -3,11 +3,39 @@
 import { initializeAdmin } from "@/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
 
-// --- IN-MEMORY RATE LIMITING, DEDUPLICATION & VERIFICATION LOCKOUT (Zero Cost) ---
+// --- IN-MEMORY RATE LIMITING, DEDUPLICATION & VERIFICATION LOCKOUT (Zero Cost - Single Instance Protection) ---
+// Architecture Note: This zero-cost in-memory mechanism protects the current container instance
+// against CPU starvation and burst flooding at ₹0 cost. It is single-instance local:
+// in multi-instance horizontally scaled deployments, counters are independent per instance and
+// reset upon container cold-starts.
 
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const duplicateSubmissionMap = new Map<string, number>();
 const verificationAttemptsMap = new Map<string, { count: number; lockoutUntil: number }>();
+
+export async function resetRateLimitStateForTesting(): Promise<void> {
+  rateLimitMap.clear();
+  duplicateSubmissionMap.clear();
+  verificationAttemptsMap.clear();
+}
+
+export async function createIsolatedRateLimiterInstance() {
+  const localMap = new Map<string, { count: number; resetAt: number }>();
+  return {
+    check: (key: string, maxRequests: number, windowMs: number) => {
+      const now = Date.now();
+      const record = localMap.get(key);
+      if (!record || record.resetAt <= now) {
+        localMap.set(key, { count: 1, resetAt: now + windowMs });
+        return true;
+      }
+      if (record.count >= maxRequests) return false;
+      record.count += 1;
+      return true;
+    },
+    clear: () => localMap.clear(),
+  };
+}
 
 function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
   const now = Date.now();
@@ -139,7 +167,7 @@ export async function getVerifiedLoyaltyMembershipAction(input: {
 
   try {
     const { admin, db } = initializeAdmin();
-    const decoded = await admin.auth().verifyIdToken(input.idToken);
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
     const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
     const tokenUid = decoded.uid;
 
@@ -206,16 +234,18 @@ export async function getVerifiedLoyaltyMembershipAction(input: {
   }
 }
 
-// --- TASK 2: COMPLAINT TRACKING PRIVACY ---
+// --- TASK 2: COMPLAINT TRACKING PRIVACY & AUTHENTICATION ---
 
 /**
- * Server Action: Verify phone ownership and track customer complaint securely.
- * Private fields are strictly gated behind server-side phone verification with rate limiting.
+ * Server Action: Verify customer ownership via Firebase ID token and track customer complaint securely.
+ * Private fields are strictly gated behind cryptographically verified Firebase ID token checks.
+ * A client-supplied phone number alone is NEVER accepted as proof of ownership.
  */
 export async function verifyAndTrackComplaintAction(input: {
   businessId: string;
   ticketId: string;
-  phone: string;
+  idToken?: string;
+  phone?: string;
 }): Promise<{
   success: boolean;
   ticket?: {
@@ -242,18 +272,26 @@ export async function verifyAndTrackComplaintAction(input: {
     timestamp?: string;
     role?: string;
   }>;
+  assignedMembers?: Array<{
+    id: string;
+    name: string;
+    role: string;
+  }>;
   error?: string;
 }> {
   const cleanBizId = String(input.businessId || "").trim();
   const cleanTicketId = String(input.ticketId || "").trim();
-  const cleanPhoneInput = String(input.phone || "").replace(/\D/g, "").slice(-10);
 
   if (!cleanBizId || !cleanTicketId) {
     return { success: false, error: "Missing business or ticket identifier." };
   }
 
-  if (cleanPhoneInput.length < 10) {
-    return { success: false, error: "Please enter a valid 10-digit mobile number." };
+  // Cryptographic token requirement: client-supplied phone alone is never proof of ownership
+  if (!input.idToken) {
+    return {
+      success: false,
+      error: "UNAUTHORIZED: Cryptographically verified Firebase ID token required to access ticket.",
+    };
   }
 
   const lockoutKey = `complaint:${cleanBizId}:${cleanTicketId}`;
@@ -263,13 +301,35 @@ export async function verifyAndTrackComplaintAction(input: {
   }
 
   try {
-    const { db } = initializeAdmin();
-    const docSnap = await db
+    const { admin, db } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
+    const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
+    const tokenUid = decoded.uid;
+
+    if (!tokenPhone && !tokenUid) {
+      recordFailedVerification(lockoutKey);
+      return { success: false, error: "UNAUTHORIZED: Invalid authentication token claims." };
+    }
+
+    let docSnap = await db
       .collection("businesses")
       .doc(cleanBizId)
       .collection("complaints")
       .doc(cleanTicketId)
       .get();
+
+    if (!docSnap.exists) {
+      const qSnap = await db
+        .collection("businesses")
+        .doc(cleanBizId)
+        .collection("complaints")
+        .where("ticketId", "==", cleanTicketId)
+        .limit(1)
+        .get();
+      if (!qSnap.empty) {
+        docSnap = qSnap.docs[0];
+      }
+    }
 
     if (!docSnap.exists) {
       recordFailedVerification(lockoutKey);
@@ -278,10 +338,15 @@ export async function verifyAndTrackComplaintAction(input: {
 
     const data = docSnap.data() || {};
     const recordPhone = String(data.customerPhone || "").replace(/\D/g, "").slice(-10);
+    const recordUid = data.customerId || data.userId || "";
 
-    if (cleanPhoneInput !== recordPhone) {
+    const isOwner =
+      (tokenPhone && recordPhone && tokenPhone === recordPhone) ||
+      (tokenUid && recordUid && tokenUid === recordUid);
+
+    if (!isOwner) {
       recordFailedVerification(lockoutKey);
-      return { success: false, error: "Verification Failed: Phone number does not match this ticket." };
+      return { success: false, error: "FORBIDDEN: You do not have permission to view this complaint ticket." };
     }
 
     clearVerificationAttempts(lockoutKey);
@@ -290,7 +355,7 @@ export async function verifyAndTrackComplaintAction(input: {
       .collection("businesses")
       .doc(cleanBizId)
       .collection("complaints")
-      .doc(cleanTicketId)
+      .doc(docSnap.id)
       .collection("timeline")
       .orderBy("timestamp", "asc")
       .get()
@@ -307,6 +372,35 @@ export async function verifyAndTrackComplaintAction(input: {
         role: td.role ? String(td.role) : undefined,
       };
     });
+
+    const assignedIds = Array.isArray(data.assignedTo)
+      ? data.assignedTo
+      : typeof data.assignedTo === "string"
+        ? [data.assignedTo]
+        : [];
+
+    let assignedMembers: Array<{ id: string; name: string; role: string }> = [];
+    if (assignedIds.length > 0) {
+      try {
+        const userDocs = await Promise.all(
+          assignedIds.slice(0, 5).map((uid: string) =>
+            db.collection("users").doc(uid).get()
+          )
+        );
+        assignedMembers = userDocs
+          .filter((u) => u.exists)
+          .map((u) => {
+            const ud = u.data() || {};
+            return {
+              id: u.id,
+              name: String(ud.name || ud.displayName || "Specialist"),
+              role: String(ud.role || "Resolution Specialist"),
+            };
+          });
+      } catch {
+        assignedMembers = [];
+      }
+    }
 
     return {
       success: true,
@@ -327,6 +421,7 @@ export async function verifyAndTrackComplaintAction(input: {
         updatedAt: data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : undefined,
       },
       timeline,
+      assignedMembers,
     };
   } catch (err: any) {
     console.error("[verifyAndTrackComplaintAction] Error:", err);
@@ -336,21 +431,25 @@ export async function verifyAndTrackComplaintAction(input: {
 
 /**
  * Server Action: Submit customer message on complaint ticket.
- * Requires verified phone check server-side.
+ * Requires cryptographically verified Firebase ID token matching the complaint's customer identity.
  */
 export async function submitComplaintChatAction(input: {
   businessId: string;
   ticketId: string;
-  phone: string;
+  idToken?: string;
+  phone?: string;
   message: string;
 }): Promise<{ success: boolean; error?: string }> {
   const cleanBizId = String(input.businessId || "").trim();
   const cleanTicketId = String(input.ticketId || "").trim();
-  const cleanPhoneInput = String(input.phone || "").replace(/\D/g, "").slice(-10);
   const cleanMessage = String(input.message || "").trim();
 
-  if (!cleanBizId || !cleanTicketId || !cleanPhoneInput || !cleanMessage) {
+  if (!cleanBizId || !cleanTicketId || !cleanMessage) {
     return { success: false, error: "Missing required chat parameters." };
+  }
+
+  if (!input.idToken) {
+    return { success: false, error: "UNAUTHORIZED: Cryptographically verified authentication required to post messages." };
   }
 
   if (cleanMessage.length > 500) {
@@ -358,9 +457,27 @@ export async function submitComplaintChatAction(input: {
   }
 
   try {
-    const { db } = initializeAdmin();
-    const docRef = db.collection("businesses").doc(cleanBizId).collection("complaints").doc(cleanTicketId);
-    const docSnap = await docRef.get();
+    const { admin, db } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
+    const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
+    const tokenUid = decoded.uid;
+
+    let docRef = db.collection("businesses").doc(cleanBizId).collection("complaints").doc(cleanTicketId);
+    let docSnap = await docRef.get();
+
+    if (!docSnap.exists) {
+      const qSnap = await db
+        .collection("businesses")
+        .doc(cleanBizId)
+        .collection("complaints")
+        .where("ticketId", "==", cleanTicketId)
+        .limit(1)
+        .get();
+      if (!qSnap.empty) {
+        docSnap = qSnap.docs[0];
+        docRef = docSnap.ref as any;
+      }
+    }
 
     if (!docSnap.exists) {
       return { success: false, error: "Ticket not found." };
@@ -368,14 +485,19 @@ export async function submitComplaintChatAction(input: {
 
     const data = docSnap.data() || {};
     const recordPhone = String(data.customerPhone || "").replace(/\D/g, "").slice(-10);
+    const recordUid = data.customerId || data.userId || "";
 
-    if (cleanPhoneInput !== recordPhone) {
-      return { success: false, error: "Verification failed." };
+    const isOwner =
+      (tokenPhone && recordPhone && tokenPhone === recordPhone) ||
+      (tokenUid && recordUid && tokenUid === recordUid);
+
+    if (!isOwner) {
+      return { success: false, error: "FORBIDDEN: You do not have permission to post messages on this ticket." };
     }
 
     await docRef.collection("timeline").add({
       action: cleanMessage,
-      by: data.customerName || "Customer",
+      by: data.customerName || decoded.phone_number || "Customer",
       role: "customer",
       timestamp: FieldValue.serverTimestamp(),
     });
@@ -417,28 +539,51 @@ export async function submitComplaintChatAction(input: {
 
 /**
  * Server Action: Submit customer resolution feedback on complaint ticket.
+ * Requires cryptographically verified Firebase ID token matching the complaint's customer identity.
  */
 export async function submitComplaintFeedbackAction(input: {
   businessId: string;
   ticketId: string;
-  phone: string;
+  idToken?: string;
+  phone?: string;
   rating: number;
   feedbackText?: string;
 }): Promise<{ success: boolean; error?: string }> {
   const cleanBizId = String(input.businessId || "").trim();
   const cleanTicketId = String(input.ticketId || "").trim();
-  const cleanPhoneInput = String(input.phone || "").replace(/\D/g, "").slice(-10);
   const ratingNum = Math.min(5, Math.max(1, Number(input.rating) || 5));
   const cleanFeedback = String(input.feedbackText || "").trim().slice(0, 500);
 
-  if (!cleanBizId || !cleanTicketId || !cleanPhoneInput) {
+  if (!cleanBizId || !cleanTicketId) {
     return { success: false, error: "Missing required feedback parameters." };
   }
 
+  if (!input.idToken) {
+    return { success: false, error: "UNAUTHORIZED: Cryptographically verified authentication required to submit feedback." };
+  }
+
   try {
-    const { db } = initializeAdmin();
-    const docRef = db.collection("businesses").doc(cleanBizId).collection("complaints").doc(cleanTicketId);
-    const docSnap = await docRef.get();
+    const { admin, db } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
+    const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
+    const tokenUid = decoded.uid;
+
+    let docRef = db.collection("businesses").doc(cleanBizId).collection("complaints").doc(cleanTicketId);
+    let docSnap = await docRef.get();
+
+    if (!docSnap.exists) {
+      const qSnap = await db
+        .collection("businesses")
+        .doc(cleanBizId)
+        .collection("complaints")
+        .where("ticketId", "==", cleanTicketId)
+        .limit(1)
+        .get();
+      if (!qSnap.empty) {
+        docSnap = qSnap.docs[0];
+        docRef = docSnap.ref as any;
+      }
+    }
 
     if (!docSnap.exists) {
       return { success: false, error: "Ticket not found." };
@@ -446,9 +591,14 @@ export async function submitComplaintFeedbackAction(input: {
 
     const data = docSnap.data() || {};
     const recordPhone = String(data.customerPhone || "").replace(/\D/g, "").slice(-10);
+    const recordUid = data.customerId || data.userId || "";
 
-    if (cleanPhoneInput !== recordPhone) {
-      return { success: false, error: "Verification failed." };
+    const isOwner =
+      (tokenPhone && recordPhone && tokenPhone === recordPhone) ||
+      (tokenUid && recordUid && tokenUid === recordUid);
+
+    if (!isOwner) {
+      return { success: false, error: "FORBIDDEN: You do not have permission to rate this ticket." };
     }
 
     await docRef.update({
@@ -465,14 +615,17 @@ export async function submitComplaintFeedbackAction(input: {
   }
 }
 
-// --- TASK 3: FEEDBACK TRACKING PRIVACY ---
+// --- TASK 3: FEEDBACK TRACKING PRIVACY & AUTHENTICATION ---
 
 /**
  * Server Action: Track customer feedback securely without leaking customerContact.
+ * Requires cryptographically verified Firebase ID token matching the stored contact or customer identity.
+ * Client-supplied contact string is never accepted as proof of ownership.
  */
 export async function getVerifiedFeedbackTrackingAction(input: {
   businessId: string;
   feedbackId: string;
+  idToken?: string;
   customerContact?: string;
 }): Promise<{
   success: boolean;
@@ -486,6 +639,7 @@ export async function getVerifiedFeedbackTrackingAction(input: {
     replies: any[];
     createdAt?: string;
   };
+  requiresAuthentication?: boolean;
   requiresContactVerification?: boolean;
   error?: string;
 }> {
@@ -496,8 +650,26 @@ export async function getVerifiedFeedbackTrackingAction(input: {
     return { success: false, error: "Missing business or feedback identifier." };
   }
 
+  if (!input.idToken) {
+    return {
+      success: false,
+      requiresAuthentication: true,
+      requiresContactVerification: true,
+      error: "UNAUTHORIZED: Cryptographically verified authentication required to view feedback history.",
+    };
+  }
+
   try {
-    const { db } = initializeAdmin();
+    const { admin, db } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
+    const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
+    const tokenEmail = (decoded.email || "").toLowerCase().trim();
+    const tokenUid = decoded.uid;
+
+    if (!tokenPhone && !tokenEmail && !tokenUid) {
+      return { success: false, error: "UNAUTHORIZED: Invalid token claims." };
+    }
+
     const docSnap = await db
       .collection("businesses")
       .doc(cleanBizId)
@@ -511,27 +683,20 @@ export async function getVerifiedFeedbackTrackingAction(input: {
 
     const data = docSnap.data() || {};
     const storedContact = String(data.customerContact || "").trim();
+    const storedPhone = storedContact.replace(/\D/g, "").slice(-10);
+    const storedEmail = storedContact.includes("@") ? storedContact.toLowerCase().trim() : "";
+    const storedUid = data.customerId || data.userId || "";
 
-    if (storedContact && storedContact.length >= 4) {
-      const providedContact = String(input.customerContact || "").trim();
-      if (!providedContact) {
-        return {
-          success: false,
-          requiresContactVerification: true,
-          error: "Verification required: Please enter the phone or email provided during submission.",
-        };
-      }
+    const isOwner =
+      (tokenPhone && storedPhone && tokenPhone === storedPhone) ||
+      (tokenEmail && storedEmail && tokenEmail === storedEmail) ||
+      (tokenUid && storedUid && tokenUid === storedUid);
 
-      const cleanProvided = providedContact.replace(/\D/g, "").slice(-10) || providedContact.toLowerCase();
-      const cleanStored = storedContact.replace(/\D/g, "").slice(-10) || storedContact.toLowerCase();
-
-      if (!cleanStored.includes(cleanProvided) && !cleanProvided.includes(cleanStored)) {
-        return {
-          success: false,
-          requiresContactVerification: true,
-          error: "Verification failed: Contact info does not match the feedback record.",
-        };
-      }
+    if (!isOwner) {
+      return {
+        success: false,
+        error: "FORBIDDEN: You do not have permission to view this feedback ticket.",
+      };
     }
 
     return {
@@ -555,11 +720,13 @@ export async function getVerifiedFeedbackTrackingAction(input: {
 
 /**
  * Server Action: Submit customer reply to feedback conversation.
+ * Requires cryptographically verified Firebase ID token matching the feedback record.
  */
 export async function submitFeedbackCustomerReplyAction(input: {
   businessId: string;
   feedbackId: string;
   replyText: string;
+  idToken?: string;
   authorName?: string;
   customerContact?: string;
 }): Promise<{ success: boolean; error?: string }> {
@@ -571,12 +738,21 @@ export async function submitFeedbackCustomerReplyAction(input: {
     return { success: false, error: "Missing reply content." };
   }
 
+  if (!input.idToken) {
+    return { success: false, error: "UNAUTHORIZED: Cryptographically verified authentication required to reply." };
+  }
+
   if (cleanReply.length > 500) {
     return { success: false, error: "Reply must not exceed 500 characters." };
   }
 
   try {
-    const { db } = initializeAdmin();
+    const { admin, db } = initializeAdmin();
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
+    const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
+    const tokenEmail = (decoded.email || "").toLowerCase().trim();
+    const tokenUid = decoded.uid;
+
     const docRef = db.collection("businesses").doc(cleanBizId).collection("feedback").doc(cleanFeedbackId);
     const docSnap = await docRef.get();
 
@@ -585,11 +761,26 @@ export async function submitFeedbackCustomerReplyAction(input: {
     }
 
     const data = docSnap.data() || {};
+    const storedContact = String(data.customerContact || "").trim();
+    const storedPhone = storedContact.replace(/\D/g, "").slice(-10);
+    const storedEmail = storedContact.includes("@") ? storedContact.toLowerCase().trim() : "";
+    const storedUid = data.customerId || data.userId || "";
+
+    const isOwner =
+      (tokenPhone && storedPhone && tokenPhone === storedPhone) ||
+      (tokenEmail && storedEmail && tokenEmail === storedEmail) ||
+      (tokenUid && storedUid && tokenUid === storedUid);
+
+    if (!isOwner) {
+      return { success: false, error: "FORBIDDEN: You do not have permission to reply to this feedback ticket." };
+    }
+
     const existingReplies = Array.isArray(data.replies) ? data.replies : [];
+    const verifiedAuthor = data.customerName || decoded.phone_number || "Verified Customer";
 
     const newReply = {
       text: cleanReply,
-      author: String(input.authorName || data.customerName || "Customer").slice(0, 100),
+      author: verifiedAuthor,
       timestamp: new Date().toISOString(),
       role: "customer",
     };
@@ -643,7 +834,7 @@ export async function submitSolarServiceRequestAction(input: {
 
   try {
     const { admin, db } = initializeAdmin();
-    const decoded = await admin.auth().verifyIdToken(input.idToken);
+    const decoded = await admin.auth().verifyIdToken(input.idToken, true);
     const callerPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
     const callerUid = decoded.uid;
 

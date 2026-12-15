@@ -859,9 +859,14 @@ export default function LoginPage() {
           </CardFooter>
         </Card>
 
-        <div className="text-center">
+        <div className="text-center space-y-1">
           <p className="text-xs text-slate-400 flex items-center justify-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5" /> Bank-grade 256-bit SSL Encryption
+            <ShieldCheck className="h-3.5 w-3.5" /> Secure HTTPS connection
+          </p>
+          <p className="text-[11px] text-slate-400">
+            <Link href="/terms" className="hover:underline hover:text-slate-600">Terms of Service</Link>
+            {" · "}
+            <Link href="/privacy" className="hover:underline hover:text-slate-600">Privacy Policy</Link>
           </p>
         </div>
       </div>

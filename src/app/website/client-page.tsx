@@ -978,13 +978,11 @@ export default function EcommerceManagerPage() {
                         <Clock className="h-2.5 w-2.5 text-sky-400" /> 10–30 min DNS
                       </span>
                     </div>
-                    {isDevHost && isPublished && (
-                      <span className="text-slate-400 text-xs flex items-center gap-1.5">
-                        · <Link href={activeStorefrontUrl} target="_blank" className="text-emerald-400 hover:underline font-medium">
-                          Open in Preview ({activeStorefrontUrl})
-                        </Link>
-                      </span>
-                    )}
+                    <span className="text-slate-400 text-xs flex items-center gap-1.5">
+                      · <Link href={previewStoreUrl} target="_blank" className="text-emerald-400 hover:underline font-medium">
+                        Direct Store Link ({previewStoreUrl})
+                      </Link>
+                    </span>
                   </div>
                 </div>
 
@@ -994,6 +992,11 @@ export default function EcommerceManagerPage() {
                     <a href={isPublished ? activeStorefrontUrl : previewStoreUrl} target="_blank" rel="noopener noreferrer">
                       <ExternalLink className="mr-2 h-3.5 w-3.5" /> {isPublished ? "Open Live Store" : "Preview"}
                     </a>
+                  </Button>
+                  <Button asChild variant="ghost" size="sm" className="h-10 text-xs font-semibold rounded-xl bg-white/10 hover:bg-white/20 text-sky-200 border border-sky-400/30" title="Direct in-app store link (guaranteed live without waiting for DNS)">
+                    <Link href={previewStoreUrl} target="_blank">
+                      App Preview
+                    </Link>
                   </Button>
                   <Button
                     variant="outline"

@@ -5,3 +5,14 @@ runConfig:
   # Increase this value if you'd like to automatically spin up
   # more instances in response to increased traffic.
   maxInstances: 1
+
+env:
+  - variable: WHATSAPP_VERIFY_TOKEN
+    secret: WHATSAPP_VERIFY_TOKEN
+    availability:
+      - RUNTIME
+
+  - variable: WHATSAPP_APP_SECRET
+    secret: WHATSAPP_APP_SECRET
+    availability:
+      - RUNTIME

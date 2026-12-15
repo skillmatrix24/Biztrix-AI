@@ -739,19 +739,42 @@ export default function PricingPage() {
       </main>
 
       <footer className="border-t border-slate-200 bg-white mt-12">
-        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <span className="font-semibold text-slate-900">Biztrix AI</span>
-          <span>© {new Date().getFullYear()} Biztrix AI. All rights reserved.</span>
-          <div className="flex items-center gap-6">
-            <Link href="/terms" className="hover:text-slate-900">
-              Terms
-            </Link>
-            <Link href="/privacy" className="hover:text-slate-900">
-              Privacy
-            </Link>
-            <Link href="/marketplace" className="hover:text-slate-900">
-              Marketplace
-            </Link>
+        <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-4">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-slate-900">Biztrix</span>
+              <span>· A product of Skill Matrix (Sole Proprietorship, Dhamtari, CG)</span>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+              <Link href="/privacy" className="hover:text-slate-900 transition-colors">
+                Privacy Policy
+              </Link>
+              <Link href="/terms" className="hover:text-slate-900 transition-colors">
+                Terms of Service
+              </Link>
+              <Link href="/refund" className="hover:text-slate-900 transition-colors">
+                Refund Policy
+              </Link>
+              <Link href="/dpa" className="hover:text-slate-900 transition-colors">
+                Data Processing (DPA)
+              </Link>
+              <Link href="/grievance" className="hover:text-slate-900 transition-colors">
+                Grievance Redressal
+              </Link>
+              <Link href="/cookies" className="hover:text-slate-900 transition-colors">
+                Cookie Policy
+              </Link>
+              <Link href="/data-deletion" className="hover:text-slate-900 transition-colors">
+                Data Deletion
+              </Link>
+              <Link href="/marketplace" className="hover:text-slate-900 font-medium text-blue-600">
+                Marketplace
+              </Link>
+            </div>
+          </div>
+          <div className="border-t border-slate-100 pt-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>© {new Date().getFullYear()} Skill Matrix. All rights reserved. GST-compliant B2B SaaS.</span>
+            <span>Legal Support: <a href="mailto:support@biztrix.in" className="underline hover:text-slate-600">support@biztrix.in</a></span>
           </div>
         </div>
       </footer>

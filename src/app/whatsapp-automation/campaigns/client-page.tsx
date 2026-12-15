@@ -227,26 +227,50 @@ export default function CampaignHubPage() {
     setIsSubmitting(true);
     try {
       const contactsRef = collection(firestore, "businesses", businessId, "globalContacts");
-      let recipientDocs: any[] = [];
+      let rawAudienceDocs: any[] = [];
 
       if (formData.targetGroupId === "all") {
         const allSnap = await getDocs(contactsRef);
-        recipientDocs = allSnap.docs;
+        rawAudienceDocs = allSnap.docs;
       } else {
         const selectedGroup = (groups || []).find((g) => g.id === formData.targetGroupId);
         if (selectedGroup) {
           const groupQuery = query(contactsRef, where("groups", "array-contains", selectedGroup.name));
           const groupSnap = await getDocs(groupQuery);
-          recipientDocs = groupSnap.docs;
+          rawAudienceDocs = groupSnap.docs;
         }
       }
 
-      const finalCount = recipientDocs.length;
-      if (finalCount === 0) {
+      if (rawAudienceDocs.length === 0) {
         toast({
           variant: "destructive",
           title: "Audience Empty",
           description: "Selected group has no contacts. Please sync Contact Registry first.",
+        });
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Step 3A.2 Hardening: Filter audience strictly for affirmative marketing consent (whatsappOptIn === true)
+      const eligibleRecipientDocs: any[] = [];
+      let skippedUnconsentedCount = 0;
+
+      for (const rDoc of rawAudienceDocs) {
+        const contact = rDoc.data();
+        if (contact && contact.whatsappOptIn === true) {
+          eligibleRecipientDocs.push(rDoc);
+        } else {
+          skippedUnconsentedCount++;
+        }
+      }
+
+      const eligibleRecipientCount = eligibleRecipientDocs.length;
+
+      if (eligibleRecipientCount === 0) {
+        toast({
+          variant: "destructive",
+          title: "No Consented Contacts",
+          description: `Selected audience has ${rawAudienceDocs.length} contact(s), but all ${skippedUnconsentedCount} contact(s) lack affirmative WhatsApp marketing consent.`,
         });
         setIsSubmitting(false);
         return;
@@ -263,11 +287,11 @@ export default function CampaignHubPage() {
         const lang = template?.language || "en_US";
 
         toast({
-          title: "Dispatching Messages",
-          description: `Starting transmission to ${finalCount} contacts...`,
+          title: "Dispatching Promotional Messages",
+          description: `Transmitting to ${eligibleRecipientCount} opted-in recipient(s) (${skippedUnconsentedCount} unconsented excluded)...`,
         });
 
-        for (const rDoc of recipientDocs) {
+        for (const rDoc of eligibleRecipientDocs) {
           const contact = rDoc.data();
           if (!contact.phone) continue;
 
@@ -286,15 +310,20 @@ export default function CampaignHubPage() {
           ];
 
           try {
-            await sendWhatsAppTemplate(
+            const res = await sendWhatsAppTemplate(
               businessId,
-              { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+              { phoneId: waConfig.phoneId, category: "MARKETING" },
               targetPhone,
               formData.templateName,
               lang,
               components
             );
-            successCount++;
+            if (res.success) {
+              successCount++;
+            } else {
+              failCount++;
+              console.warn(`Campaign dispatch rejected for ${targetPhone}:`, res.error);
+            }
           } catch (e) {
             console.error(e);
             failCount++;
@@ -307,15 +336,20 @@ export default function CampaignHubPage() {
       await addDocumentNonBlocking(campaignRef, {
         ...formData,
         status: isScheduled ? "scheduled" : "sent",
-        recipientCount: finalCount,
+        totalAudienceCount: rawAudienceDocs.length,
+        recipientCount: eligibleRecipientCount,
+        eligibleRecipientCount,
+        skippedUnconsentedCount,
+        successCount,
+        failCount,
         createdAt: serverTimestamp(),
       });
 
       toast({
         title: isScheduled ? "Campaign Scheduled" : "Campaign Finished",
         description: isScheduled
-          ? "Execution schedule locked."
-          : `Processed ${finalCount} recipients (${successCount} sent, ${failCount} failed).`,
+          ? `Locked for ${eligibleRecipientCount} opted-in recipient(s) (${skippedUnconsentedCount} unconsented contacts excluded).`
+          : `Delivered to ${successCount} opted-in contact(s). Excluded ${skippedUnconsentedCount} unconsented contact(s).`,
       });
       setIsAddOpen(false);
       setFormData({ title: "", targetGroupId: "all", templateName: "", message: "", scheduledAt: "" });

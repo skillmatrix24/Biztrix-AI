@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { firebaseConfig } from '@/firebase/config';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { 
@@ -16,12 +17,81 @@ import {
   addDoc
 } from 'firebase/firestore';
 import { sendWhatsAppText } from '@/app/actions/whatsapp-actions';
+import { recordInboundWhatsAppStop } from '@/app/actions/consent-actions';
+import { COMPLIANCE_CONSTANTS } from '@/lib/compliance-constants';
 
 /**
  * @fileOverview WhatsApp Webhook Handler for Meta Cloud API.
  * Server-side Firebase initialization to prevent client-bundle errors.
  * Entitlement: Restricted to businesses with 'feat_whatsapp' or 'suite_growth'.
+ * Security: Enforces Meta HMAC-SHA256 (X-Hub-Signature-256) signature verification on POST requests.
  */
+
+/**
+ * Validates Meta WhatsApp Webhook POST HMAC-SHA256 signature (X-Hub-Signature-256).
+ * Fails closed if the secret is unconfigured, if signature header is missing,
+ * malformed, or if timing-safe digest comparison fails.
+ */
+export function verifyMetaSignature(
+  rawBody: string,
+  signatureHeader: string | null | undefined,
+  appSecret: string | undefined
+): { isValid: boolean; status?: number; error?: string } {
+  // Fail closed: Webhook secret must be present in environment
+  if (!appSecret || !appSecret.trim()) {
+    return {
+      isValid: false,
+      status: 403,
+      error: 'WHATSAPP_APP_SECRET is not configured on server',
+    };
+  }
+
+  // Reject missing signature
+  if (!signatureHeader || !signatureHeader.trim()) {
+    return {
+      isValid: false,
+      status: 401,
+      error: 'Missing X-Hub-Signature-256 header',
+    };
+  }
+
+  // Check prefix format sha256=
+  if (!signatureHeader.startsWith('sha256=')) {
+    return {
+      isValid: false,
+      status: 401,
+      error: 'Malformed signature header: missing sha256= prefix',
+    };
+  }
+
+  const signatureHex = signatureHeader.slice(7).trim();
+  // Digest must be 64 hexadecimal characters
+  if (!/^[0-9a-fA-F]{64}$/.test(signatureHex)) {
+    return {
+      isValid: false,
+      status: 401,
+      error: 'Invalid signature digest format: expected 64 hex characters',
+    };
+  }
+
+  const expectedHex = crypto
+    .createHmac('sha256', appSecret.trim())
+    .update(rawBody, 'utf8')
+    .digest('hex');
+
+  const sigBuffer = Buffer.from(signatureHex.toLowerCase(), 'hex');
+  const expectedBuffer = Buffer.from(expectedHex.toLowerCase(), 'hex');
+
+  if (sigBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(sigBuffer, expectedBuffer)) {
+    return {
+      isValid: false,
+      status: 401,
+      error: 'Invalid webhook signature',
+    };
+  }
+
+  return { isValid: true };
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -29,18 +99,52 @@ export async function GET(request: Request) {
   const token = searchParams.get('hub.verify_token');
   const challenge = searchParams.get('hub.challenge');
 
-  if (mode === 'subscribe' && token === 'biztrix_node_v3') {
-    return new Response(challenge, { status: 200 });
+  const expectedToken = process.env.WHATSAPP_VERIFY_TOKEN;
+
+  // Fail closed: Webhook verification MUST NOT succeed if verify token is unconfigured
+  if (!expectedToken || !expectedToken.trim()) {
+    console.warn('WhatsApp Webhook rejected: WHATSAPP_VERIFY_TOKEN is not configured in server environment.');
+    return new Response('Webhook verification token not configured on server', { status: 403 });
+  }
+
+  if (mode === 'subscribe' && token && token === expectedToken.trim()) {
+    return new Response(challenge || '', { status: 200 });
   }
   
   return new Response('Verification failed', { status: 403 });
 }
 
 export async function POST(request: Request) {
+  // 1. Authenticate Meta Webhook POST Signature (HMAC-SHA256)
+  // Read raw request body exactly once before JSON parsing
+  const rawBody = await request.text();
+  const signatureHeader =
+    request.headers.get('x-hub-signature-256') ||
+    request.headers.get('X-Hub-Signature-256');
+
+  const verification = verifyMetaSignature(
+    rawBody,
+    signatureHeader,
+    process.env.WHATSAPP_APP_SECRET
+  );
+
+  if (!verification.isValid) {
+    console.warn(`WhatsApp Webhook POST rejected: ${verification.error}`);
+    return new Response(verification.error || 'Unauthorized webhook request', {
+      status: verification.status || 401,
+    });
+  }
+
+  // 2. Safe JSON parsing after signature verification
+  let body: any;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return NextResponse.json({ error: 'Malformed JSON payload' }, { status: 400 });
+  }
+
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
   const firestore = getFirestore(app);
-
-  const body = await request.json();
 
   // 1. Basic Validation
   if (!body.object) return NextResponse.json({ status: 'ok' });
@@ -135,6 +239,44 @@ export async function POST(request: Request) {
         timestamp: serverTimestamp(),
         status: 'read'
       });
+
+      // 5b. WhatsApp STOP / Opt-Out Handling (Statutory Marketing Consent Withdrawal)
+      const normalizedUpper = text.toUpperCase().trim();
+      const isOptOutKeyword = (COMPLIANCE_CONSTANTS.OPT_OUT_KEYWORDS as readonly string[]).includes(normalizedUpper);
+
+      if (isOptOutKeyword) {
+        // Record consent withdrawal idempotently in tenant context
+        await recordInboundWhatsAppStop(businessId, from);
+
+        // Send clear opt-out confirmation if WhatsApp sending is enabled
+        if (businessData.whatsappEnabled && config?.phoneId) {
+          const optOutConfirmation = `You have unsubscribed from promotional updates from ${businessData.name || "this business"}. Essential transactional invoices and OTPs will still be delivered when requested.`;
+          try {
+            const res = await sendWhatsAppText(
+              businessId,
+              { phoneId: config.phoneId },
+              from,
+              optOutConfirmation
+            );
+
+            if (res.success) {
+              await addDoc(messagesRef, {
+                wam_id: res.data?.messages?.[0]?.id || `stop_reply_${Date.now()}`,
+                text: optOutConfirmation,
+                direction: 'outbound',
+                type: 'text',
+                timestamp: serverTimestamp(),
+                status: 'sent',
+                isAutoReply: true
+              });
+            }
+          } catch (replyErr) {
+            console.warn("Opt-out reply delivery notice:", replyErr);
+          }
+        }
+
+        return NextResponse.json({ status: 'opt_out_processed', recipient: from });
+      }
 
       // 6. Keyword Automation (Optional)
       if (businessData.whatsappEnabled && config?.isVerified) {

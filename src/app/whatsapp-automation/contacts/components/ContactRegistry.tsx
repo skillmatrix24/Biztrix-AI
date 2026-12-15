@@ -53,8 +53,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { SectionCard, EmptyStatePanel } from "@/components/ui/editorial";
 import { cn } from "@/lib/utils";
+import { Switch } from "@/components/ui/switch";
 import {
   useFirestore,
+  useAuth,
   updateDocumentNonBlocking,
   deleteDocumentNonBlocking,
   setDocumentNonBlocking,
@@ -64,6 +66,8 @@ import {
 import { collection, doc, serverTimestamp, query, orderBy, writeBatch } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { listWhatsAppTemplates, sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { recordWhatsAppConsentEventAction } from "@/app/actions/consent-actions";
+import { COMPLIANCE_CONSTANTS } from "@/lib/compliance-constants";
 import { Users, Send } from "lucide-react";
 
 function formatPhoneForMeta(phone: string): string {
@@ -75,6 +79,7 @@ function formatPhoneForMeta(phone: string): string {
 
 export function ContactRegistry({ contacts = [], businessId, business }: any) {
   const firestore = useFirestore();
+  const auth = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
@@ -157,7 +162,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
       .map((s: string) => s.trim())
       .filter(Boolean);
 
-    const updateData = {
+    const updateData: Record<string, any> = {
       name: editingContact.name,
       phone: newPhone,
       email: editingContact.email || "",
@@ -166,6 +171,44 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
       groups: finalGroups,
       updatedAt: serverTimestamp(),
     };
+
+    if (editingContact.whatsappOptIn !== undefined) {
+      const hasEvidence = Boolean(
+        editingContact.whatsappConsentEvidenceRef &&
+        editingContact.whatsappConsentEvidenceRef.trim().length >= 4
+      );
+      // Under DPDP Act rules, staff toggle alone cannot grant opt-in without evidence
+      const isOptIn = editingContact.whatsappOptIn === true && hasEvidence;
+      updateData.whatsappOptIn = isOptIn;
+      updateData.whatsappConsentStatus = isOptIn ? "opted_in" : "opted_out";
+      updateData.whatsappConsentSource = editingContact.whatsappConsentSource || (isOptIn ? "verified_evidence" : "staff_opt_out");
+      updateData.whatsappConsentTimestamp = new Date().toISOString();
+      updateData.whatsappConsentTextVersion = COMPLIANCE_CONSTANTS.TERMS_VERSION;
+      if (isOptIn) {
+        updateData.whatsappConsentEvidenceType = editingContact.whatsappConsentEvidenceType || "paper_form_ref";
+        updateData.whatsappConsentEvidenceRef = editingContact.whatsappConsentEvidenceRef.trim();
+      }
+
+      if (auth?.currentUser && businessId) {
+        auth.currentUser.getIdToken().then((idToken) => {
+          recordWhatsAppConsentEventAction({
+            idToken,
+            businessId,
+            customerId: `c_${newPhone.slice(-10)}`,
+            phone: newPhone,
+            optIn: isOptIn,
+            source: isOptIn ? "contact_registry_verified" : "contact_registry_opt_out",
+            textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+            ...(isOptIn
+              ? {
+                  evidenceType: editingContact.whatsappConsentEvidenceType || "paper_form_ref",
+                  evidenceRef: editingContact.whatsappConsentEvidenceRef.trim(),
+                }
+              : {}),
+          }).catch((err) => console.warn("Consent audit log notice:", err));
+        }).catch(() => {});
+      }
+    }
 
     if (oldId !== newPhone) {
       const newRef = doc(firestore, "businesses", businessId, "globalContacts", newPhone);
@@ -212,14 +255,22 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
     setIsTemplateLoading(true);
     let successCount = 0;
     let failCount = 0;
+    let skippedUnconsentedCount = 0;
 
     try {
       const template = templates.find((t) => t.name === selectedTemplateName);
       const lang = template?.language || "en_US";
+      const isMarketing = template?.category === "MARKETING" || !["hello_world", "welcome_member", "pos_invoice", "pos_receipt"].includes(selectedTemplateName);
 
       for (const id of selectedIds) {
         const contact = filteredContacts.find((c: any) => c.id === id);
         if (contact?.phone) {
+          // Step 3A.2: Strictly skip contacts without affirmative marketing consent for promotional templates
+          if (isMarketing && contact.whatsappOptIn !== true) {
+            skippedUnconsentedCount++;
+            continue;
+          }
+
           const targetPhone = formatPhoneForMeta(contact.phone);
           const trackUrl = `${window.location.origin}/loyalty/track/${businessId}/mem_c_${targetPhone.slice(-10)}`;
 
@@ -235,15 +286,19 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
           ];
 
           try {
-            await sendWhatsAppTemplate(
+            const res = await sendWhatsAppTemplate(
               businessId,
-              { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+              { phoneId: waConfig.phoneId, category: isMarketing ? "MARKETING" : "UTILITY" },
               targetPhone,
               selectedTemplateName,
               lang,
               components
             );
-            successCount++;
+            if (res.success) {
+              successCount++;
+            } else {
+              failCount++;
+            }
           } catch (e) {
             failCount++;
             console.error(`Dispatch failed for ${id}`, e);
@@ -254,7 +309,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
 
       toast({
         title: "Bulk Dispatch Complete",
-        description: `Delivered: ${successCount}, Failed: ${failCount}.`,
+        description: `Delivered: ${successCount}, Failed: ${failCount}${skippedUnconsentedCount > 0 ? `, Excluded (No Consent): ${skippedUnconsentedCount}` : ""}.`,
       });
     } catch (e) {
       console.error(e);
@@ -430,6 +485,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                   <TableHead className="text-xs font-semibold text-slate-600 h-11">Source</TableHead>
                   <TableHead className="text-xs font-semibold text-slate-600 h-11">Location</TableHead>
                   <TableHead className="text-xs font-semibold text-slate-600 h-11">Groups</TableHead>
+                  <TableHead className="text-xs font-semibold text-slate-600 h-11">Consent</TableHead>
                   <TableHead className="text-right pr-6 text-xs font-semibold text-slate-600 h-11 w-36">Actions</TableHead>
                 </TableRow>
               </TableHeader>
@@ -496,6 +552,17 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                             <span className="text-[11px] font-mono text-slate-400">+{c.groups.length - 2}</span>
                           )}
                         </div>
+                      </TableCell>
+                      <TableCell>
+                        {c.whatsappOptIn === true ? (
+                          <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-[10px] font-semibold gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 inline-block" /> Opted In
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="bg-slate-50 text-slate-500 border-slate-200 text-[10px] gap-1">
+                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400 inline-block" /> No Consent
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell className="text-right pr-6">
                         <div className="flex justify-end gap-1">
@@ -605,6 +672,77 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                   onChange={(e) => setEditingContact({ ...editingContact, groupsInput: e.target.value })}
                   className="h-10 rounded-xl"
                 />
+              </div>
+
+              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <Label className="text-xs font-bold text-slate-900 block">WhatsApp Promotional Opt-In</Label>
+                    <p className="text-[11px] text-slate-500 leading-tight">
+                      Requires affirmative customer evidence under DPDP Act. Transactional bills &amp; OTPs do not require this.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={editingContact?.whatsappOptIn === true}
+                    onCheckedChange={(val) =>
+                      setEditingContact({
+                        ...editingContact,
+                        whatsappOptIn: val,
+                        whatsappConsentEvidenceType: editingContact?.whatsappConsentEvidenceType || "paper_form_ref",
+                      })
+                    }
+                  />
+                </div>
+
+                {editingContact?.whatsappOptIn && (
+                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-semibold text-slate-700">Evidence Source</Label>
+                        <Select
+                          value={editingContact?.whatsappConsentEvidenceType || "paper_form_ref"}
+                          onValueChange={(val) =>
+                            setEditingContact({ ...editingContact, whatsappConsentEvidenceType: val })
+                          }
+                        >
+                          <SelectTrigger className="h-8 text-xs bg-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="z-[350]">
+                            <SelectItem value="paper_form_ref" className="text-xs">Physical Intake Slip / Form</SelectItem>
+                            <SelectItem value="inbound_optin_msg_id" className="text-xs">Inbound WhatsApp Message ID</SelectItem>
+                            <SelectItem value="otp_verification_ref" className="text-xs">Counter OTP Verification Ref</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[10px] font-semibold text-slate-700">Evidence Ref ID</Label>
+                        <Input
+                          placeholder="e.g. DOC-INTAKE-104"
+                          value={editingContact?.whatsappConsentEvidenceRef || ""}
+                          onChange={(e) =>
+                            setEditingContact({ ...editingContact, whatsappConsentEvidenceRef: e.target.value })
+                          }
+                          className="h-8 text-xs bg-white font-mono"
+                        />
+                      </div>
+                    </div>
+                    {!editingContact?.whatsappConsentEvidenceRef?.trim() && (
+                      <p className="text-[10px] text-amber-700 font-medium">
+                        * Notice: Valid evidence reference is required. Unverified toggles remain opted-out.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {editingContact?.whatsappConsentTimestamp && (
+                  <div className="text-[10px] font-mono text-slate-500 pt-1 border-t border-slate-200">
+                    Consent recorded: {editingContact.whatsappConsentTimestamp} ({editingContact.whatsappConsentSource || "staff"})
+                    {editingContact.whatsappConsentEvidenceRef && (
+                      <span className="block text-emerald-700">Evidence: [{editingContact.whatsappConsentEvidenceType || "ref"}] {editingContact.whatsappConsentEvidenceRef}</span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </ScrollArea>

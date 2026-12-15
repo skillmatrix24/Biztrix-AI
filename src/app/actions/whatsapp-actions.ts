@@ -1,7 +1,7 @@
 'use server';
 
-import { initializeFirebase } from '@/firebase';
-import { doc, getDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { initializeAdmin } from '@/firebase/admin';
+import { authenticateMerchantServer } from '@/firebase/server-auth';
 
 /**
  * @fileOverview WhatsApp Server Actions for Meta Cloud API integration.
@@ -13,27 +13,25 @@ import { doc, getDoc, collection, serverTimestamp } from 'firebase/firestore';
 /**
  * Private helper to verify if the business is entitled to use the WhatsApp module.
  * Retrieves the Meta accessToken from privateConfig, falling back to whatsappApiConfig.
- * USES: initializeFirebase() for privileged server-side access to bypass client-level rule blocks.
+ * USES: initializeAdmin() for privileged server-side access to bypass client-level rule blocks.
  */
 async function verifyEntitlement(businessId: string): Promise<{ isEntitled: boolean; accessToken: string | null }> {
   if (!businessId) return { isEntitled: false, accessToken: null };
 
-  const { firestore } = initializeFirebase();
-  
   try {
-    const bizRef = doc(firestore, 'businesses', businessId);
-    const bizSnap = await getDoc(bizRef);
-    if (!bizSnap.exists()) return { isEntitled: false, accessToken: null };
+    const { db } = initializeAdmin();
+    const bizSnap = await db.collection('businesses').doc(businessId).get();
+    if (!bizSnap.exists) return { isEntitled: false, accessToken: null };
     
     const data = bizSnap.data();
     const activeAddonIds = data?.activeAddonIds || [];
 
-    // Fetch Token from Private Registry first (Hardened Node)
-    const privateRef = doc(firestore, 'businesses', businessId, 'privateConfig', 'whatsapp');
-    const privateSnap = await getDoc(privateRef);
-    const privateData = privateSnap.exists() ? privateSnap.data() : null;
+    // Fetch Token from Private Registry first (Hardened Node via Admin SDK)
+    const privateSnap = await db.collection('businesses').doc(businessId).collection('privateConfig').doc('whatsapp').get();
+    const privateData = privateSnap.exists ? privateSnap.data() : null;
     
-    const accessToken = privateData?.accessToken || data?.whatsappApiConfig?.accessToken || null;
+    // Prioritize privateConfig, fallback to legacy whatsappApiConfig without breaking existing unmigrated data
+    const accessToken = (privateData?.accessToken as string) || (data?.whatsappApiConfig?.accessToken as string) || null;
 
     // Entitled if addon is active, OR if business has verified/enabled WhatsApp or connected a token
     const isEntitled = 
@@ -52,6 +50,190 @@ async function verifyEntitlement(businessId: string): Promise<{ isEntitled: bool
 }
 
 /**
+ * Authoritative Server-Controlled Transactional & Authentication Template Registry.
+ * Only verified operational templates tied to an active order, invoice, service ticket,
+ * identity verification, or system handshake may be registered here.
+ * 
+ * Mixed promotional/transactional templates are STRICTLY FORBIDDEN from this registry.
+ */
+import {
+  TrustedTemplateDefinition,
+  TRUSTED_TRANSACTIONAL_REGISTRY,
+  KNOWN_TRANSACTIONAL_TEMPLATES,
+  TemplateClassification,
+  TemplateClassificationResult,
+} from '@/lib/compliance-constants';
+
+export type {
+  TrustedTemplateDefinition,
+  TemplateClassification,
+  TemplateClassificationResult,
+};
+
+export async function getTrustedTransactionalRegistry(): Promise<Record<string, TrustedTemplateDefinition>> {
+  return TRUSTED_TRANSACTIONAL_REGISTRY;
+}
+
+export async function getKnownTransactionalTemplates(): Promise<string[]> {
+  return Array.from(KNOWN_TRANSACTIONAL_TEMPLATES);
+}
+
+/**
+ * Server-Side Authoritative Template Classification Resolver
+ * 
+ * CRITICAL SECURITY CONSTRAINTS:
+ * 1. NEVER trust client-supplied isTransactional flags.
+ * 2. NEVER trust client-supplied category (e.g. UTILITY, AUTHENTICATION) as proof of transactional status.
+ * 3. Never allow a browser caller to override server-side template classification.
+ * 4. Mixed promotional/transactional templates are NOT automatically whitelisted.
+ * 5. Unknown or unverified templates fail-securely to UNVERIFIED requiring affirmative marketing consent.
+ * 6. Client can only self-restrict (e.g., declaring MARKETING), but can NEVER grant a transactional bypass.
+ */
+export async function resolveTemplateClassification(
+  templateName: string,
+  options?: { clientCategory?: string }
+): Promise<TemplateClassificationResult> {
+  const normalizedName = (templateName || '').trim().toLowerCase();
+
+  // 1. If client self-declares as MARKETING, enforce marketing restrictions (fail-secure: caller can restrict but not expand)
+  if (options?.clientCategory === 'MARKETING') {
+    return {
+      classification: 'MARKETING',
+      isTransactional: false,
+      requiresMarketingConsent: true,
+      reason: 'CLIENT_DECLARED_MARKETING_CONTEXT',
+      source: 'client_declared'
+    };
+  }
+
+  // 2. Authoritative Server Registry Check
+  const trustedDef = TRUSTED_TRANSACTIONAL_REGISTRY[normalizedName];
+  if (trustedDef) {
+    return {
+      classification: trustedDef.category,
+      isTransactional: true,
+      requiresMarketingConsent: false,
+      reason: `VERIFIED_${trustedDef.category}_TEMPLATE: ${trustedDef.description}`,
+      source: 'registry'
+    };
+  }
+
+  // 3. Fail-Secure Fallback: Any template not in the explicit trusted registry is classified as UNVERIFIED.
+  // Client-supplied flags (isTransactional, category=UTILITY, etc.) are strictly IGNORED.
+  return {
+    classification: 'UNVERIFIED',
+    isTransactional: false,
+    requiresMarketingConsent: true,
+    reason: 'UNKNOWN_OR_UNVERIFIED_TEMPLATE_CLASSIFICATION',
+    source: 'unverified_fallback'
+  };
+}
+
+/**
+ * Server-side Affirmative Marketing Consent Verification (DPDP Act 2023)
+ * Checks authoritative tenant records in Firestore:
+ * 1. Primary: businesses/{businessId}/customers/c_{phone.slice(-10)}
+ * 2. Fallback: businesses/{businessId}/globalContacts/{phone}
+ * 
+ * Both must explicitly have whatsappOptIn === true.
+ * Client-supplied flags are NEVER trusted to override server-side lookup.
+ */
+export async function verifyRecipientMarketingConsent(
+  businessId: string,
+  recipientPhone: string
+): Promise<{ hasConsent: boolean; reason?: string; status?: string }> {
+  if (!businessId || !recipientPhone) {
+    return { hasConsent: false, reason: "MISSING_TENANT_OR_PHONE" };
+  }
+
+  try {
+    const { db } = initializeAdmin();
+    const cleanDigits = String(recipientPhone).replace(/\D/g, '');
+    const last10 = cleanDigits.slice(-10);
+
+    // 1. Authoritative Customer Record (c_XXXXXXXXXX)
+    if (last10) {
+      const customerDocId = `c_${last10}`;
+      const custRef = db.collection('businesses').doc(businessId).collection('customers').doc(customerDocId);
+      const custSnap = await custRef.get();
+
+      if (custSnap.exists) {
+        const cData = custSnap.data();
+        if (cData?.whatsappOptIn === true) {
+          return { hasConsent: true, status: cData?.whatsappConsentStatus || "opted_in" };
+        }
+        return { 
+          hasConsent: false, 
+          reason: cData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          status: cData?.whatsappConsentStatus || "opted_out"
+        };
+      }
+
+      // Check customer doc by phone query in this tenant
+      const custQuery = await db.collection('businesses').doc(businessId).collection('customers')
+        .where('phone', 'in', [last10, cleanDigits, `+${cleanDigits}`, `+91${last10}`])
+        .limit(1)
+        .get();
+
+      if (!custQuery.empty) {
+        const cData = custQuery.docs[0].data();
+        if (cData?.whatsappOptIn === true) {
+          return { hasConsent: true, status: cData?.whatsappConsentStatus || "opted_in" };
+        }
+        return { 
+          hasConsent: false, 
+          reason: cData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          status: cData?.whatsappConsentStatus || "opted_out"
+        };
+      }
+    }
+
+    // 2. Fallback: Global Contacts Registry within the same tenant
+    const phoneCandidates = [recipientPhone, cleanDigits, last10, `+${cleanDigits}`, `+91${last10}`].filter(Boolean);
+    for (const phoneKey of phoneCandidates) {
+      const contactDocRef = db.collection('businesses').doc(businessId).collection('globalContacts').doc(phoneKey);
+      const contactSnap = await contactDocRef.get();
+      if (contactSnap.exists) {
+        const gData = contactSnap.data();
+        if (gData?.whatsappOptIn === true) {
+          return { hasConsent: true, status: gData?.whatsappConsentStatus || "opted_in" };
+        }
+        return { 
+          hasConsent: false, 
+          reason: gData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          status: gData?.whatsappConsentStatus || "opted_out"
+        };
+      }
+    }
+
+    // Fallback search in globalContacts by phone field
+    if (last10) {
+      const contactQuery = await db.collection('businesses').doc(businessId).collection('globalContacts')
+        .where('phone', 'in', [last10, cleanDigits, `+${cleanDigits}`, `+91${last10}`])
+        .limit(1)
+        .get();
+
+      if (!contactQuery.empty) {
+        const gData = contactQuery.docs[0].data();
+        if (gData?.whatsappOptIn === true) {
+          return { hasConsent: true, status: gData?.whatsappConsentStatus || "opted_in" };
+        }
+        return { 
+          hasConsent: false, 
+          reason: gData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          status: gData?.whatsappConsentStatus || "opted_out"
+        };
+      }
+    }
+
+    return { hasConsent: false, reason: "MISSING_AFFIRMATIVE_CONSENT", status: "unspecified" };
+  } catch (error: any) {
+    console.error("verifyRecipientMarketingConsent error:", error);
+    return { hasConsent: false, reason: "DATABASE_LOOKUP_ERROR" };
+  }
+}
+
+/**
  * Dispatch a WhatsApp template message (Outbound).
  * Supports both signatures:
  *   sendWhatsAppTemplate(businessId, config, recipientPhone, templateName, languageCode, components)
@@ -59,7 +241,7 @@ async function verifyEntitlement(businessId: string): Promise<{ isEntitled: bool
  */
 export async function sendWhatsAppTemplate(
   businessIdOrConfig: string | { phoneId: string; accessToken?: string; businessId?: string },
-  configOrPhone: { phoneId?: string; accessToken?: string } | string, 
+  configOrPhone: { phoneId?: string; accessToken?: string; category?: string; [key: string]: any } | string, 
   recipientPhoneOrTemplate: string,
   templateNameOrLang: string = "hello_world",
   languageCodeOrComponents: string | any[] = "en_US",
@@ -72,21 +254,22 @@ export async function sendWhatsAppTemplate(
   let resolvedTemplateName = "hello_world";
   let resolvedLanguageCode = "en_US";
   let resolvedComponents: any[] = [];
+  let rawConfig: any = {};
 
   if (typeof businessIdOrConfig === 'string') {
     resolvedBusinessId = businessIdOrConfig;
-    const cfg = (typeof configOrPhone === 'object' ? configOrPhone : {}) as any;
-    resolvedPhoneId = cfg?.phoneId || "";
-    explicitAccessToken = cfg?.accessToken || null;
+    rawConfig = (typeof configOrPhone === 'object' ? configOrPhone : {}) as any;
+    resolvedPhoneId = rawConfig?.phoneId || "";
+    explicitAccessToken = rawConfig?.accessToken || null;
     resolvedRecipientPhone = recipientPhoneOrTemplate || "";
     resolvedTemplateName = templateNameOrLang || "hello_world";
     resolvedLanguageCode = typeof languageCodeOrComponents === 'string' ? languageCodeOrComponents : "en_US";
     resolvedComponents = Array.isArray(languageCodeOrComponents) ? languageCodeOrComponents : (componentsArray || []);
   } else {
-    const cfg = (businessIdOrConfig || {}) as any;
-    resolvedPhoneId = cfg?.phoneId || "";
-    explicitAccessToken = cfg?.accessToken || null;
-    resolvedBusinessId = cfg?.businessId || "";
+    rawConfig = (businessIdOrConfig || {}) as any;
+    resolvedPhoneId = rawConfig?.phoneId || "";
+    explicitAccessToken = rawConfig?.accessToken || null;
+    resolvedBusinessId = rawConfig?.businessId || "";
     resolvedRecipientPhone = typeof configOrPhone === 'string' ? configOrPhone : "";
     resolvedTemplateName = recipientPhoneOrTemplate || "hello_world";
     resolvedLanguageCode = typeof templateNameOrLang === 'string' ? templateNameOrLang : "en_US";
@@ -99,6 +282,40 @@ export async function sendWhatsAppTemplate(
     if (clean.startsWith('0')) clean = clean.substring(1);
     if (clean.length === 10) clean = `91${clean}`;
     resolvedRecipientPhone = clean;
+  }
+
+  // Step 3A.3 Hardening: Authoritative server-side template classification.
+  // CRITICAL SECURITY FIX: Never trust client-supplied isTransactional, category=UTILITY, or category=AUTHENTICATION flags.
+  const classificationResult = await resolveTemplateClassification(resolvedTemplateName, {
+    clientCategory: rawConfig?.category
+  });
+
+  const requiresMarketingConsent = classificationResult.requiresMarketingConsent;
+
+  if (requiresMarketingConsent) {
+    if (!resolvedBusinessId) {
+      return {
+        success: false,
+        error: "Business ID is required to verify recipient marketing consent.",
+        code: "BUSINESS_ID_REQUIRED",
+        reason: "TENANT_CONTEXT_MISSING",
+        classification: classificationResult.classification,
+        classificationReason: classificationResult.reason
+      };
+    }
+
+    const consentCheck = await verifyRecipientMarketingConsent(resolvedBusinessId, resolvedRecipientPhone);
+    if (!consentCheck.hasConsent) {
+      return {
+        success: false,
+        error: "Recipient has not provided affirmative WhatsApp marketing consent (DPDP Act 2023 compliance).",
+        code: "RECIPIENT_MARKETING_CONSENT_REQUIRED",
+        reason: consentCheck.reason || "MISSING_AFFIRMATIVE_CONSENT",
+        consentStatus: consentCheck.status || "unspecified",
+        classification: classificationResult.classification,
+        classificationReason: classificationResult.reason
+      };
+    }
   }
 
   // Token & Entitlement resolution
@@ -192,6 +409,18 @@ export async function sendWhatsAppText(
 
   const { phoneId } = config;
   if (!phoneId) throw new Error("Missing Credentials");
+
+  if ((config as any)?.category === 'MARKETING') {
+    const consentCheck = await verifyRecipientMarketingConsent(businessId, recipientPhone);
+    if (!consentCheck.hasConsent) {
+      return {
+        success: false,
+        error: "Recipient has not provided affirmative WhatsApp marketing consent (DPDP Act 2023 compliance).",
+        code: "RECIPIENT_MARKETING_CONSENT_REQUIRED",
+        reason: consentCheck.reason || "MISSING_AFFIRMATIVE_CONSENT",
+      };
+    }
+  }
 
   const url = `https://graph.facebook.com/v21.0/${phoneId}/messages`;
 
@@ -404,10 +633,9 @@ export async function sendMemberVerificationOtpAction(
     };
   }
 
-  const { firestore } = initializeFirebase();
-  const bizRef = doc(firestore, 'businesses', businessId);
-  const bizSnap = await getDoc(bizRef);
-  if (!bizSnap.exists()) {
+  const { db } = initializeAdmin();
+  const bizSnap = await db.collection('businesses').doc(businessId).get();
+  if (!bizSnap.exists) {
     return {
       success: false,
       error: "Business profile not found.",
@@ -663,3 +891,187 @@ export async function deletePlatformWhatsAppTemplate(
     };
   }
 }
+
+export interface SaveWhatsAppConfigInput {
+  idToken: string;
+  businessId: string;
+  config: {
+    phoneId?: string;
+    wabaId?: string;
+    accessToken?: string;
+    welcomeTemplateName?: string;
+    welcomeLanguageCode?: string;
+    posTemplateName?: string;
+    posLanguageCode?: string;
+    rewardSyncTemplateName?: string;
+    rewardSyncLanguageCode?: string;
+    birthdayTemplateName?: string;
+    birthdayLanguageCode?: string;
+    anniversaryTemplateName?: string;
+    anniversaryLanguageCode?: string;
+    otherEventTemplateName?: string;
+    otherEventLanguageCode?: string;
+    isVerified?: boolean;
+    provider?: string;
+    hasToken?: boolean;
+    [key: string]: any;
+  };
+}
+
+/**
+ * Server Action: Saves WhatsApp configuration and routes Meta access tokens
+ * exclusively to the server-only `privateConfig/whatsapp` vault using Firebase Admin SDK.
+ * Plaintext access tokens are never returned to the client and are removed from the public document.
+ */
+export async function saveWhatsAppConfigAction(input: SaveWhatsAppConfigInput): Promise<{
+  success: boolean;
+  error?: string;
+  maskedToken?: string;
+  hasToken?: boolean;
+}> {
+  const { idToken, businessId, config } = input || {};
+  if (!businessId || !idToken) {
+    return { success: false, error: 'Authentication token and business ID are required.' };
+  }
+
+  // Authenticate caller strictly using Firebase Admin server-side RBAC
+  const auth = await authenticateMerchantServer({
+    idToken,
+    requestedBusinessId: businessId,
+    allowedRoles: ['owner', 'admin', 'manager'],
+    requireIdToken: true,
+  });
+
+  if (!auth.authorized) {
+    return { success: false, error: auth.error || 'UNAUTHORIZED_MERCHANT' };
+  }
+
+  const { db, admin } = initializeAdmin();
+  const batch = db.batch();
+  const bizRef = db.collection('businesses').doc(businessId);
+  const privateWaRef = bizRef.collection('privateConfig').doc('whatsapp');
+
+  const hasNewToken = typeof config?.accessToken === 'string' && config.accessToken.trim().length > 0;
+  let maskedToken: string | undefined = undefined;
+
+  if (hasNewToken) {
+    const cleanToken = config.accessToken!.trim();
+    batch.set(
+      privateWaRef,
+      {
+        accessToken: cleanToken,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedByUid: auth.uid,
+      },
+      { merge: true }
+    );
+
+    maskedToken = cleanToken.length > 8
+      ? '••••••••' + cleanToken.slice(-4)
+      : '••••••••••••';
+  }
+
+  // Prepare non-secret config fields to update in businesses/{businessId}.whatsappApiConfig
+  const allowedKeys = [
+    'phoneId',
+    'wabaId',
+    'welcomeTemplateName',
+    'welcomeLanguageCode',
+    'posTemplateName',
+    'posLanguageCode',
+    'rewardSyncTemplateName',
+    'rewardSyncLanguageCode',
+    'birthdayTemplateName',
+    'birthdayLanguageCode',
+    'anniversaryTemplateName',
+    'anniversaryLanguageCode',
+    'otherEventTemplateName',
+    'otherEventLanguageCode',
+    'isVerified',
+    'provider',
+  ];
+
+  const waUpdates: Record<string, any> = {};
+  for (const key of allowedKeys) {
+    if (config?.[key] !== undefined) {
+      waUpdates[key] = config[key];
+    }
+  }
+
+  if (hasNewToken) {
+    waUpdates.hasToken = true;
+    // Strip plaintext accessToken from public profile document
+    waUpdates.accessToken = admin.firestore.FieldValue.delete();
+  }
+
+  const publicPayload: Record<string, any> = {
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+
+  if (Object.keys(waUpdates).length > 0) {
+    publicPayload.whatsappApiConfig = waUpdates;
+  }
+
+  batch.set(bizRef, publicPayload, { merge: true });
+  await batch.commit();
+
+  return {
+    success: true,
+    hasToken: hasNewToken || config?.hasToken === true,
+    maskedToken,
+  };
+}
+
+/**
+ * Server Action: Queries WhatsApp connection status without ever returning secrets.
+ */
+export async function getWhatsAppConfigStatusAction(input: {
+  idToken: string;
+  businessId: string;
+}): Promise<{
+  success: boolean;
+  hasToken: boolean;
+  isVerified: boolean;
+  phoneId?: string;
+  wabaId?: string;
+  error?: string;
+}> {
+  const { idToken, businessId } = input || {};
+  if (!businessId || !idToken) {
+    return { success: false, hasToken: false, isVerified: false, error: 'Authentication required' };
+  }
+
+  const auth = await authenticateMerchantServer({
+    idToken,
+    requestedBusinessId: businessId,
+    allowedRoles: ['owner', 'admin', 'manager', 'staff'],
+    requireIdToken: true,
+  });
+
+  if (!auth.authorized) {
+    return { success: false, hasToken: false, isVerified: false, error: auth.error || 'UNAUTHORIZED' };
+  }
+
+  const { db } = initializeAdmin();
+  const bizDoc = await db.collection('businesses').doc(businessId).get();
+  if (!bizDoc.exists) {
+    return { success: false, hasToken: false, isVerified: false, error: 'Business not found' };
+  }
+
+  const bizData = bizDoc.data();
+  const waConfig = bizData?.whatsappApiConfig || {};
+
+  const privateDoc = await db.collection('businesses').doc(businessId).collection('privateConfig').doc('whatsapp').get();
+  const hasPrivateToken = privateDoc.exists && Boolean(privateDoc.data()?.accessToken);
+  const hasLegacyToken = Boolean(waConfig.accessToken);
+  const hasToken = hasPrivateToken || hasLegacyToken || waConfig.hasToken === true;
+
+  return {
+    success: true,
+    hasToken,
+    isVerified: waConfig.isVerified === true,
+    phoneId: waConfig.phoneId || '',
+    wabaId: waConfig.wabaId || '',
+  };
+}
+

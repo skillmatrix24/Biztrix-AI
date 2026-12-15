@@ -382,33 +382,38 @@ function JoinContent({ businessId: paramId }: { businessId: string }) {
 
     try {
       const cleanPhone = formData.phone.replace(/\D/g, "").slice(-10);
-      const custQuery = query(
-        collection(firestore, "businesses", businessId!, "customers"),
-        where("phone", "==", cleanPhone),
-        limit(1)
-      );
-      const custSnap = await getDocs(custQuery);
-
-      if (!custSnap.empty) {
-        const customerId = custSnap.docs[0].id;
-        const memRef = doc(
-          firestore,
-          "businesses",
-          businessId!,
-          "memberships",
-          `mem_${customerId}`
+      try {
+        const custQuery = query(
+          collection(firestore, "businesses", businessId!, "customers"),
+          where("phone", "==", cleanPhone),
+          limit(1)
         );
-        const memSnap = await getDoc(memRef);
-        if (memSnap.exists() && memSnap.data().status === "active") {
-          setExistingMember(memSnap.data());
-          setIsOtpSending(false);
-          toast({
-            variant: "destructive",
-            title: "Already a Member",
-            description: "An active membership already exists for this number.",
-          });
-          return;
+        const custSnap = await getDocs(custQuery);
+
+        if (!custSnap.empty) {
+          const customerId = custSnap.docs[0].id;
+          const memRef = doc(
+            firestore,
+            "businesses",
+            businessId!,
+            "memberships",
+            `mem_${customerId}`
+          );
+          const memSnap = await getDoc(memRef);
+          if (memSnap.exists() && memSnap.data().status === "active") {
+            setExistingMember(memSnap.data());
+            setIsOtpSending(false);
+            toast({
+              variant: "destructive",
+              title: "Already a Member",
+              description: "An active membership already exists for this number.",
+            });
+            return;
+          }
         }
+      } catch {
+        // Unauthenticated reads of private customers/memberships are strictly denied under hardened rules.
+        // Proceed to Phone OTP authentication to verify customer identity.
       }
 
       const verifier = setupRecaptcha(auth, "recaptcha-container");

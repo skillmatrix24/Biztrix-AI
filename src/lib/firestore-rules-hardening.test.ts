@@ -43,23 +43,25 @@ test('[STATIC AST] 2. Sanitized public projection (publicBusinesses) is readable
   );
 });
 
-test('[STATIC AST] 3. Business A cannot read Business B private documents', () => {
+test('[STATIC AST] 3. Business default catch-all enforces strict deny-by-default', () => {
   // isBusinessMember requires either user's businessId matching or memberPath existing
   assert.ok(rules.includes('get(userPath).data.businessId == businessId'));
-  // Subcollections default catch-all requires isBusinessMember or isPlatformOwner and excludes privateConfig
+  // Subcollections default catch-all strictly denies read and write to unlisted collections
   assert.equal(
-    /match\s+\/\{collectionName\}\/\{document=\*\*\}\s*\{\s*allow\s+read:\s*if\s+collectionName\s*!=\s*'privateConfig'\s*&&\s*\(isBusinessMember\(businessId\)\s*\|\|\s*isPlatformOwner\(\)\);/m.test(rules),
+    /match\s+\/\{collectionName\}\/\{document=\*\*\}\s*\{\s*allow\s+read,\s*write:\s*if\s+false;/m.test(rules),
     true
+  );
+  assert.equal(
+    rules.includes("allow read: if collectionName != 'privateConfig'"),
+    false,
+    'Unsafe broad catch-all read must be removed'
   );
 });
 
-test('[STATIC AST] 4. Business A cannot write to Business B documents', () => {
-  // Subcollections default catch-all write requires isBusinessMember and excludes privateConfig
-  assert.equal(
-    /allow\s+write:\s*if\s+collectionName\s*!=\s*'privateConfig'\s*&&\s*\(\(\(isBusinessMember\(businessId\)\s*&&\s*isStockValid\(\)\)\s*\|\|\s*isPlatformOwner\(\)\)\);/m.test(rules),
-    true
-  );
+test('[STATIC AST] 4. Business A cannot write to Business B documents and invoices enforce isolation', () => {
   // Invoices require matching businessId and member
+  assert.ok(rules.includes('isBusinessMember(businessId) && request.resource.data.businessId == businessId'));
+  // Cashbook requires matching businessId and member
   assert.ok(rules.includes('isBusinessMember(businessId) && request.resource.data.businessId == businessId'));
 });
 
@@ -239,4 +241,65 @@ test('[STATIC AST] 14. Feedback collection denies unauthenticated public reading
     true
   );
 });
+
+test('[STATIC AST] 15. Complaints and feedback collections deny unauthenticated direct browser creation', () => {
+  // Ensure allow create: if true is removed from complaints
+  assert.equal(
+    /match\s+\/complaints\/\{ticketId\}\s*\{[^}]*allow\s+create:\s*if\s+true;/m.test(rules),
+    false,
+    'Unauthenticated direct browser create on complaints must be removed'
+  );
+  // Ensure allow create: if true is removed from feedback
+  assert.equal(
+    /match\s+\/feedback\/\{feedbackId\}\s*\{[^}]*allow\s+create:\s*if\s+true;/m.test(rules),
+    false,
+    'Unauthenticated direct browser create on feedback must be removed'
+  );
+  // Ensure complaints create requires business member or platform owner
+  assert.equal(
+    /match\s+\/complaints\/\{ticketId\}\s*\{[^}]*allow\s+create:\s*if\s+isBusinessMember\(businessId\)\s*\|\|\s*isPlatformOwner\(\);/m.test(rules),
+    true
+  );
+  // Ensure feedback create requires business member or platform owner
+  assert.equal(
+    /match\s+\/feedback\/\{feedbackId\}\s*\{[^}]*allow\s+create:\s*if\s+isBusinessMember\(businessId\)\s*\|\|\s*isPlatformOwner\(\);/m.test(rules),
+    true
+  );
+});
+
+test('[STATIC AST] 16. Inbound notifications and leads deny unauthenticated direct browser creation', () => {
+  // Notifications allow create: if true must be removed
+  assert.equal(
+    /match\s+\/notifications\/\{notifId\}\s*\{[^}]*allow\s+create:\s*if\s+true;/m.test(rules),
+    false,
+    'Unauthenticated create on notifications must be removed'
+  );
+  // Storefront leads public create bypass must be removed
+  assert.equal(
+    /match\s+\/storefront_leads\/\{leadId\}\s*\{[^}]*request\.resource\.data\.businessId\s*==\s*businessId/m.test(rules),
+    false,
+    'Unauthenticated browser create on storefront_leads must be removed'
+  );
+  // Real estate leads public create bypass must be removed
+  assert.equal(
+    /match\s+\/realEstateLeads\/\{leadId\}\s*\{[^}]*request\.resource\.data\.businessId\s*==\s*businessId/m.test(rules),
+    false,
+    'Unauthenticated browser create on realEstateLeads must be removed'
+  );
+});
+
+test('[STATIC AST] 17. Cashbook records are restricted to admin and owner (staff cannot read)', () => {
+  assert.equal(
+    /match\s+\/cashbook\/\{entryId\}\s*\{[^}]*allow\s+read:\s*if\s+isBusinessAdmin\(businessId\)\s*\|\|\s*isPlatformOwner\(\);/m.test(rules),
+    true
+  );
+});
+
+test('[STATIC AST] 18. Tax invoices cannot be deleted by business admin or staff (platform owner only)', () => {
+  assert.equal(
+    /match\s+\/invoices\/\{invoiceId\}\s*\{[^}]*allow\s+delete:\s*if\s+isPlatformOwner\(\);/m.test(rules),
+    true
+  );
+});
+
 

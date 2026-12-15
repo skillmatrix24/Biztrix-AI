@@ -631,7 +631,7 @@ export const SUPPORT_KNOWLEDGE_BASE: SupportPageGuide[] = [
           "Security rule verification: Even if someone knows another business's ID or document path, Firestore returns permission-denied.",
           "Data segregation: Backups, ledgers, POS bills, and staff profiles are strictly segregated."
         ],
-        customerScript: "Namaste {customer_name}! Biztrix me har business ka data military-grade Multi-Tenant Isolation se protected hota hai. Security rules ensure karte hain ki aapke bills, customers, aur hisaab sirf aapke authorized login se hi access ho sake. Koi dusra business ya user aapka 1 single record bhi nahi dekh sakta.",
+        customerScript: "Namaste {customer_name}! Biztrix me har business ka data strict Multi-Tenant Isolation se protected hota hai. Security rules ensure karte hain ki aapke bills, customers, aur hisaab sirf aapke authorized login se hi access ho sake. Koi dusra business ya user aapka 1 single record bhi nahi dekh sakta.",
         settingsPath: "/settings",
         tags: ["security", "multi-tenant", "isolation", "privacy", "competitor", "pillar 3", "protection"],
         severity: "medium"

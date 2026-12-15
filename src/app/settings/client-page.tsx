@@ -15,6 +15,7 @@ import {
   Loader2,
   Smartphone,
   AlertTriangle,
+  Scale,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
@@ -44,6 +45,7 @@ import { RolesTab } from "./components/RolesTab";
 import { HardwareTab } from "./components/HardwareTab";
 import { MobileUiTab } from "./components/MobileUiTab";
 import { BannerTab } from "./components/BannerTab";
+import { ComplianceTab } from "./components/ComplianceTab";
 import { saveGeneralBusinessSettingsAction } from "@/app/actions/settings-actions";
 
 function SettingsContent() {
@@ -267,6 +269,12 @@ function SettingsContent() {
           >
             <Printer className="h-3.5 w-3.5" /> Hardware
           </TabsTrigger>
+          <TabsTrigger
+            value="compliance"
+            className="text-xs font-semibold px-3.5 py-2 gap-1.5 rounded-lg whitespace-nowrap shrink-0 data-[state=active]:bg-white data-[state=active]:text-slate-900 data-[state=active]:shadow-sm"
+          >
+            <Scale className="h-3.5 w-3.5" /> Legal &amp; Privacy
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="general" className="mt-0 outline-none">
@@ -348,6 +356,14 @@ function SettingsContent() {
             isAdmin={isAdmin}
             isTrialExpired={isTrialExpired}
             onUpdate={handleUpdateBusiness}
+          />
+        </TabsContent>
+
+        <TabsContent value="compliance" className="mt-0 outline-none">
+          <ComplianceTab
+            userProfile={userProfile}
+            business={sanitizedBusiness}
+            isAdmin={isAdmin}
           />
         </TabsContent>
       </Tabs>

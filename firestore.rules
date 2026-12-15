@@ -160,6 +160,11 @@ service cloud.firestore {
       );
     }
 
+    // --- TOP-LEVEL & COLLECTION GROUP: WEBSITES (Public Storefronts) ---
+    match /{path=**}/websites/{docId} {
+      allow read: if true;
+    }
+
     match /invites/{inviteEmail} {
       allow read: if isSignedIn() && (
         isPlatformOwner() ||
@@ -271,6 +276,12 @@ service cloud.firestore {
           (resource.data.businessId != null && isBusinessAdmin(resource.data.businessId))
         )
       );
+
+      // USER CONSENT AUDIT TRAIL (Self read, Server Admin SDK write only)
+      match /consentAudit/{auditId} {
+        allow read: if isPlatformOwner() || (isSignedIn() && request.auth.uid == userId);
+        allow write: if false;
+      }
     }
 
     match /notifications/{notifId} {
@@ -341,6 +352,10 @@ service cloud.firestore {
             (request.resource.data.role != 'admin' && request.resource.data.role != 'owner')
           ));
         allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
+
+        match /chatMessages/{chatMsgId} {
+          allow read, write: if (isSignedIn() && request.auth.uid == memberUid) || isBusinessAdmin(businessId) || isPlatformOwner();
+        }
       }
 
       // STOREFRONT CONFIG
@@ -420,15 +435,14 @@ service cloud.firestore {
 
       // SOCIAL REVIEWS & FEEDBACK
       match /socialReviews/{id} {
-        allow read, create: if true;
-        allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
+        allow read, write: if isBusinessMember(businessId) || isPlatformOwner();
       }
       match /feedbackConfig/{configId} {
         allow read: if true;
         allow write: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
       match /feedback/{feedbackId} {
-        allow create: if true;
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
         allow get: if isBusinessMember(businessId) || isPlatformOwner();
         allow list: if isBusinessMember(businessId) || isPlatformOwner();
         allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
@@ -631,7 +645,7 @@ service cloud.firestore {
 
       match /notifications/{notifId} {
         allow read: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isBusinessMember(businessId) || isPlatformOwner());
-        allow create: if true;
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
         allow update: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isBusinessMember(businessId) || isPlatformOwner());
         allow delete: if isBusinessMember(businessId) || isPlatformOwner();
       }
@@ -673,7 +687,7 @@ service cloud.firestore {
       // STOREFRONT INBOUND LEADS
       match /storefront_leads/{leadId} {
         allow read: if isBusinessMember(businessId) || isPlatformOwner();
-        allow create: if isBusinessMember(businessId) || isPlatformOwner() || (request.resource.data.businessId == businessId);
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
         allow update, delete: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
 
@@ -686,13 +700,10 @@ service cloud.firestore {
 
       // SUPPORT TICKETS
       match /complaints/{ticketId} {
-        allow create: if true;
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
         allow get: if isBusinessMember(businessId) || isPlatformOwner();
         allow list: if isBusinessMember(businessId) || isPlatformOwner();
-        allow update: if isBusinessMember(businessId) ||
-          isPlatformOwner() ||
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'feedback', 'feedbackAt']);
-        allow delete: if isBusinessMember(businessId) || isPlatformOwner();
+        allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
 
         match /timeline/{logId} {
           allow read, create, update, delete: if isBusinessMember(businessId) || isPlatformOwner();
@@ -760,7 +771,7 @@ service cloud.firestore {
 
       match /realEstateLeads/{leadId} {
         allow read: if isBusinessMember(businessId) || isPlatformOwner();
-        allow create: if isBusinessMember(businessId) || isPlatformOwner() || (request.resource.data.businessId == businessId && request.resource.data.name is string);
+        allow create: if isBusinessMember(businessId) || isPlatformOwner();
         allow update: if isBusinessMember(businessId) || isPlatformOwner();
         allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
@@ -777,7 +788,14 @@ service cloud.firestore {
         allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
 
         match /clientMessages/{msgId} {
-          allow read, create: if true;
+          allow read: if isBusinessMember(businessId) || isPlatformOwner() ||
+            (exists(/databases/$(database)/documents/businesses/$(businessId)/projects/$(projectId)) &&
+             get(/databases/$(database)/documents/businesses/$(businessId)/projects/$(projectId)).data.sharePublic == true);
+          allow create: if isBusinessMember(businessId) || isPlatformOwner() ||
+            (exists(/databases/$(database)/documents/businesses/$(businessId)/projects/$(projectId)) &&
+             get(/databases/$(database)/documents/businesses/$(businessId)/projects/$(projectId)).data.sharePublic == true &&
+             request.resource.data.text is string &&
+             request.resource.data.text.size() <= 1000);
           allow update, delete: if isBusinessMember(businessId) || isPlatformOwner();
         }
       }
@@ -791,10 +809,26 @@ service cloud.firestore {
         allow delete: if isBusinessMember(businessId) || isPlatformOwner();
       }
 
-      // BUSINESS DEFAULT CATCH-ALL (Excludes privateConfig)
+      // STOREFRONT ANALYTICS & EVENTS
+      match /storefront_events/{id} {
+        allow read, write: if isBusinessMember(businessId) || isPlatformOwner();
+      }
+
+      // STAFF SETTLEMENTS & CASH BALANCING
+      match /staffSettlements/{id} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow write: if isBusinessAdmin(businessId) || isPlatformOwner();
+      }
+
+      // STATUTORY CONSENT AUDIT RECORDS (Admin read, Writes strictly Server Admin SDK)
+      match /consentRecords/{recordId} {
+        allow read: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow write: if false;
+      }
+
+      // BUSINESS DEFAULT CATCH-ALL (Strict deny-by-default for unlisted collections)
       match /{collectionName}/{document=**} {
-        allow read: if collectionName != 'privateConfig' && (isBusinessMember(businessId) || isPlatformOwner());
-        allow write: if collectionName != 'privateConfig' && (((isBusinessMember(businessId) && isStockValid()) || isPlatformOwner()));
+        allow read, write: if false;
       }
     }
   }
