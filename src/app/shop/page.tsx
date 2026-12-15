@@ -29,7 +29,13 @@ async function getBusinessIdByDomain(domain: string): Promise<string | null> {
     
     // Skip internal platform and local domains
     if (
+      !cleanDomain ||
+      cleanDomain === 'biztrix.in' ||
       cleanDomain.endsWith('.biztrix.in') || 
+      cleanDomain === '127.0.0.1' ||
+      cleanDomain === '0.0.0.0' ||
+      cleanDomain === '::1' ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(cleanDomain) ||
       cleanDomain.includes('localhost') || 
       cleanDomain.includes('run.app')
     ) {

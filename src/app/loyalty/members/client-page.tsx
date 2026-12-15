@@ -26,6 +26,7 @@ import {
   TrendingUp,
   Handshake,
   MessageCircle,
+  Gift,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -437,11 +438,13 @@ export default function MembershipsPage() {
       const code = Math.floor(100000 + Math.random() * 900000).toString();
       setGeneratedOtp(code);
 
+      const idToken = user ? await user.getIdToken() : undefined;
       const res = await sendMemberVerificationOtpAction(
         businessId,
         customer.phone,
         customer.name,
-        code
+        code,
+        idToken
       );
 
       setOtpSent(true);
@@ -535,6 +538,7 @@ export default function MembershipsPage() {
           : "Manual";
 
       const finalPaidAmount = isGift ? 0 : (parseFloat(formData.paidAmount) || 0);
+      const memberId = `mem_${formData.customerId}`;
 
       const memberData = {
         ...formData,
@@ -657,6 +661,13 @@ export default function MembershipsPage() {
       setIsAddOpen(false);
       resetForm();
       toast({ title: "Member Active", description: `Issued Card: ${finalCardNumber}.` });
+    } catch (err: any) {
+      console.error("Member onboarding error:", err);
+      toast({
+        variant: "destructive",
+        title: "Onboarding Failed",
+        description: err?.message || "Could not issue membership card. Please try again.",
+      });
     } finally {
       setIsSubmitting(false);
     }

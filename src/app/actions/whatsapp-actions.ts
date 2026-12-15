@@ -2,6 +2,7 @@
 
 import { initializeAdmin } from '@/firebase/admin';
 import { authenticateMerchantServer } from '@/firebase/server-auth';
+import { isPermissionDeniedError, restGetDoc } from '@/firebase/firestore-rest';
 
 /**
  * @fileOverview WhatsApp Server Actions for Meta Cloud API integration.
@@ -44,7 +45,9 @@ async function verifyEntitlement(businessId: string): Promise<{ isEntitled: bool
 
     return { isEntitled, accessToken };
   } catch (error) {
-    console.error("verifyEntitlement error:", error);
+    if (!isPermissionDeniedError(error)) {
+      console.error("verifyEntitlement error:", error);
+    }
     return { isEntitled: false, accessToken: null };
   }
 }
@@ -609,7 +612,8 @@ export async function sendMemberVerificationOtpAction(
   businessId: string,
   customerPhone: string,
   customerName: string,
-  otpCode: string
+  otpCode: string,
+  idToken?: string
 ): Promise<{
   success: boolean;
   method?: "meta_template" | "meta_text" | "fallback_link";
@@ -627,35 +631,84 @@ export async function sendMemberVerificationOtpAction(
   if (!businessId) {
     return {
       success: false,
+      method: "fallback_link",
       error: "Business ID is missing.",
       waLink,
       otp: otpCode
     };
   }
 
-  const { db } = initializeAdmin();
-  const bizSnap = await db.collection('businesses').doc(businessId).get();
-  if (!bizSnap.exists) {
+  let bizData: Record<string, any> | undefined;
+  let adminPermissionDenied = false;
+
+  try {
+    const { db } = initializeAdmin();
+    const bizSnap = await db.collection('businesses').doc(businessId).get();
+    if (!bizSnap.exists) {
+      return {
+        success: false,
+        method: "fallback_link",
+        error: "Business profile not found.",
+        waLink,
+        otp: otpCode
+      };
+    }
+    bizData = bizSnap.data();
+  } catch (adminErr: any) {
+    if (isPermissionDeniedError(adminErr)) {
+      adminPermissionDenied = true;
+      if (idToken) {
+        try {
+          const restSnap = await restGetDoc(`businesses/${businessId}`, idToken);
+          if (restSnap.exists) {
+            bizData = restSnap.data();
+          }
+        } catch (restErr: any) {
+          if (!isPermissionDeniedError(restErr)) {
+            console.warn("sendMemberVerificationOtpAction REST fallback warning:", restErr?.message || restErr);
+          }
+        }
+      }
+    } else {
+      console.error("sendMemberVerificationOtpAction lookup error:", adminErr);
+      return {
+        success: false,
+        method: "fallback_link",
+        error: "Could not load business WhatsApp settings. Use the 1-click WhatsApp link below or Staff Override code.",
+        waLink,
+        otp: otpCode
+      };
+    }
+  }
+
+  if (!bizData) {
     return {
       success: false,
-      error: "Business profile not found.",
+      method: "fallback_link",
+      error: adminPermissionDenied
+        ? "Direct WhatsApp API dispatch requires server IAM access in this preview environment. Use the 1-click WhatsApp link below or Staff Override code."
+        : "Business profile not found.",
       waLink,
       otp: otpCode
     };
   }
 
-  const bizData = bizSnap.data();
   const waConfig = bizData?.whatsappApiConfig;
 
-  // Retrieve token
-  const { isEntitled, accessToken } = await verifyEntitlement(businessId);
+  // Retrieve token (skip Admin SDK call if we already detected permission denial)
+  const { accessToken } = adminPermissionDenied
+    ? { accessToken: null }
+    : await verifyEntitlement(businessId);
   const token = accessToken || waConfig?.accessToken;
   const phoneId = waConfig?.phoneId;
 
   if (!phoneId || !token) {
     return {
       success: false,
-      error: "Meta WhatsApp credentials not configured. Please connect Phone ID and Token in Settings -> Integrations, or use the direct WhatsApp link below.",
+      method: "fallback_link",
+      error: adminPermissionDenied
+        ? "Direct Meta WhatsApp API requires server IAM permissions to read the private token vault in preview. Use the 1-click WhatsApp link below or Staff Override code."
+        : "Meta WhatsApp credentials not configured. Please connect Phone ID and Token in Settings -> Integrations, or use the direct WhatsApp link below.",
       waLink,
       otp: otpCode
     };
@@ -1052,26 +1105,49 @@ export async function getWhatsAppConfigStatusAction(input: {
     return { success: false, hasToken: false, isVerified: false, error: auth.error || 'UNAUTHORIZED' };
   }
 
-  const { db } = initializeAdmin();
-  const bizDoc = await db.collection('businesses').doc(businessId).get();
-  if (!bizDoc.exists) {
-    return { success: false, hasToken: false, isVerified: false, error: 'Business not found' };
+  try {
+    const { db } = initializeAdmin();
+    const bizDoc = await db.collection('businesses').doc(businessId).get();
+    if (!bizDoc.exists) {
+      return { success: false, hasToken: false, isVerified: false, error: 'Business not found' };
+    }
+
+    const bizData = bizDoc.data();
+    const waConfig = bizData?.whatsappApiConfig || {};
+
+    const privateDoc = await db.collection('businesses').doc(businessId).collection('privateConfig').doc('whatsapp').get();
+    const hasPrivateToken = privateDoc.exists && Boolean(privateDoc.data()?.accessToken);
+    const hasLegacyToken = Boolean(waConfig.accessToken);
+    const hasToken = hasPrivateToken || hasLegacyToken || waConfig.hasToken === true;
+
+    return {
+      success: true,
+      hasToken,
+      isVerified: waConfig.isVerified === true,
+      phoneId: waConfig.phoneId || '',
+      wabaId: waConfig.wabaId || '',
+    };
+  } catch (err: any) {
+    if (isPermissionDeniedError(err)) {
+      try {
+        const restDoc = await restGetDoc(`businesses/${businessId}`, idToken);
+        if (!restDoc.exists) {
+          return { success: false, hasToken: false, isVerified: false, error: 'Business not found' };
+        }
+        const waConfig = restDoc.data()?.whatsappApiConfig || {};
+        const hasToken = Boolean(waConfig.accessToken) || waConfig.hasToken === true;
+        return {
+          success: true,
+          hasToken,
+          isVerified: waConfig.isVerified === true,
+          phoneId: waConfig.phoneId || '',
+          wabaId: waConfig.wabaId || '',
+        };
+      } catch (restErr: any) {
+        return { success: false, hasToken: false, isVerified: false, error: restErr?.message || 'Permission denied' };
+      }
+    }
+    return { success: false, hasToken: false, isVerified: false, error: err?.message || 'Failed to check WhatsApp status' };
   }
-
-  const bizData = bizDoc.data();
-  const waConfig = bizData?.whatsappApiConfig || {};
-
-  const privateDoc = await db.collection('businesses').doc(businessId).collection('privateConfig').doc('whatsapp').get();
-  const hasPrivateToken = privateDoc.exists && Boolean(privateDoc.data()?.accessToken);
-  const hasLegacyToken = Boolean(waConfig.accessToken);
-  const hasToken = hasPrivateToken || hasLegacyToken || waConfig.hasToken === true;
-
-  return {
-    success: true,
-    hasToken,
-    isVerified: waConfig.isVerified === true,
-    phoneId: waConfig.phoneId || '',
-    wabaId: waConfig.wabaId || '',
-  };
 }
 
