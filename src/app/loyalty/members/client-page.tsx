@@ -644,7 +644,7 @@ export default function MembershipsPage() {
 
           sendWhatsAppTemplate(await getClientIdToken(), 
             businessId,
-            { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+            { phoneId: waConfig.phoneId },
             targetPhone,
             business.defaultReferenceTemplate,
             "en_IN",
@@ -677,7 +677,7 @@ export default function MembershipsPage() {
         try {
           await sendWhatsAppTemplate(await getClientIdToken(), 
             businessId,
-            { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+            { phoneId: waConfig.phoneId },
             targetPhone,
             templateName,
             lang,

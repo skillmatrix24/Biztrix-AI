@@ -3,9 +3,21 @@ import assert from 'node:assert/strict';
 import { executeComprehensiveMigrationAndPurgeAction } from '@/app/actions/p0-migration';
 import { initializeAdmin } from '@/firebase/admin';
 
+// Dry runs enumerate every tenant, so they also require a platform owner token.
+async function asPlatformOwner<T>(fn: () => Promise<T>): Promise<T> {
+  const auth = initializeAdmin().admin.auth();
+  const orig = auth.verifyIdToken;
+  auth.verifyIdToken = (async () => ({ uid: 'sEM5J1HuMCW8RbBTbvnJ5EwaDYA2', email: 'skillmatrix24@gmail.com', email_verified: true })) as any;
+  try {
+    return await fn();
+  } finally {
+    auth.verifyIdToken = orig;
+  }
+}
+
 test('[DRY RUN] executeComprehensiveMigrationAndPurgeAction dry-run safety verification', async () => {
   // Test dry-run execution
-  const res = await executeComprehensiveMigrationAndPurgeAction({ dryRun: true });
+  const res = await asPlatformOwner(() => executeComprehensiveMigrationAndPurgeAction({ idToken: 'owner_token', dryRun: true }));
 
   // Verify that dryRun flag is strictly true
   assert.equal(res.dryRun, true, 'Dry-run flag must be true');
@@ -19,6 +31,13 @@ test('[DRY RUN] executeComprehensiveMigrationAndPurgeAction dry-run safety verif
   assert.ok(typeof res.whatsapp.found === 'number');
   assert.ok(typeof res.payments.found === 'number');
   assert.ok(Array.isArray(res.tenantDetails));
+});
+
+test('[DRY RUN] Unauthenticated dry run is rejected', async () => {
+  const res = await executeComprehensiveMigrationAndPurgeAction({ dryRun: true });
+  assert.equal(res.success, false);
+  assert.ok(res.error?.includes('UNAUTHORIZED'));
+  assert.equal(res.scannedBusinesses, 0);
 });
 
 test('[DRY RUN] Unauthorized live execution is rejected', async () => {
@@ -127,7 +146,7 @@ test('[DRY RUN] Tenant simulation verifies idempotent credential discovery witho
   };
 
   try {
-    const res = await executeComprehensiveMigrationAndPurgeAction({ dryRun: true });
+    const res = await asPlatformOwner(() => executeComprehensiveMigrationAndPurgeAction({ idToken: 'owner_token', dryRun: true }));
 
     assert.equal(res.success, true);
     assert.equal(res.dryRun, true);

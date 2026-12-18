@@ -242,7 +242,7 @@ export default function SolarInstallationDetailPage(props: { params: { id: strin
       const targetPhone = "91" + (install.customerPhone || "").replace(/\D/g, "").slice(-10);
       const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
-        { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        { phoneId: waConfig.phoneId },
         targetPhone,
         waConfig.welcomeTemplateName || "hello_world",
         waConfig.welcomeLanguageCode || "en_IN",

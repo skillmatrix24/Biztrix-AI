@@ -324,7 +324,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
     if (templates.length === 0) {
       setIsTemplateLoading(true);
       try {
-        const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
+        const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId });
         if (res.success) setTemplates(res.templates || []);
       } finally {
         setIsTemplateLoading(false);

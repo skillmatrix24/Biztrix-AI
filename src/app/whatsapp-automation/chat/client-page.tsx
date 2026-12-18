@@ -153,7 +153,7 @@ export default function WhatsAppChatPage() {
     try {
       const res = await sendWhatsAppText(await getClientIdToken(), 
         businessId,
-        { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        { phoneId: waConfig.phoneId },
         activeChatId,
         messageText
       );
@@ -198,7 +198,7 @@ export default function WhatsAppChatPage() {
     setIsTemplatesOpen(true);
     setIsTemplateLoading(true);
     try {
-      const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
+      const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId });
       if (res.success) {
         setTemplates(res.templates?.filter((t: any) => t.status === "APPROVED") || []);
       }
@@ -223,7 +223,7 @@ export default function WhatsAppChatPage() {
 
       const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
-        { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        { phoneId: waConfig.phoneId },
         activeChatId,
         templateName,
         template?.language || "en_US",

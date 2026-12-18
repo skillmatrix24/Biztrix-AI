@@ -69,8 +69,7 @@ import {
 import { cn } from "@/lib/utils";
 import { suggestUpsellModules } from "@/ai/flows/suggest-upsell-modules";
 import {
-  runCredentialMigration,
-  MigrationReport,
+  executeComprehensiveMigrationAndPurgeAction,
 } from "@/app/actions/p0-migration";
 import { toast } from "@/hooks/use-toast";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
@@ -133,7 +132,7 @@ export default function OwnerOverviewPage() {
   const [scanProgress, setScanProgress] = useState(0);
   const [isMigrating, setIsMigrating] = useState(false);
   const [migrationReport, setMigrationReport] =
-    useState<MigrationReport | null>(null);
+    useState<Awaited<ReturnType<typeof executeComprehensiveMigrationAndPurgeAction>> | null>(null);
 
   const stats = useMemo(() => {
     return {
@@ -237,13 +236,17 @@ export default function OwnerOverviewPage() {
   const handleMigration = async () => {
     setIsMigrating(true);
     try {
-      const result = await runCredentialMigration();
+      const idToken = (await user?.getIdToken()) || "";
+      // Copies each secret to privateConfig first, then removes the public copy (server reads private first).
+      const result = await executeComprehensiveMigrationAndPurgeAction({ idToken, dryRun: false });
       setMigrationReport(result);
       if (result.success) {
         toast({
           title: "Migration Complete",
-          description: "All secrets mirrored to isolated private configs.",
+          description: "Secrets moved into isolated private configs and removed from public documents.",
         });
+      } else {
+        toast({ variant: "destructive", title: "Migration Failed", description: result.error });
       }
     } catch (e) {
       console.error(e);
@@ -338,7 +341,7 @@ export default function OwnerOverviewPage() {
 
       <SectionCard
         title="Security Remediation"
-        description="Mirror sensitive tokens from public tenant documents into isolated privateConfig subcollections."
+        description="Move sensitive tokens from public tenant documents into isolated privateConfig subcollections."
         headerRight={
           <span className="inline-flex items-center rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-1 text-xs font-semibold text-rose-700">
             P0 Security Hardening
@@ -354,8 +357,8 @@ export default function OwnerOverviewPage() {
               </h4>
             </div>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Non-destructive copy operation that isolates WhatsApp API secrets
-              and payment gateway keys into strictly protected{" "}
+              Moves WhatsApp API secrets and payment gateway keys out of public
+              tenant documents into strictly protected{" "}
               <code className="px-1.5 py-0.5 rounded bg-slate-100 font-mono text-xs text-slate-800">
                 privateConfig
               </code>{" "}

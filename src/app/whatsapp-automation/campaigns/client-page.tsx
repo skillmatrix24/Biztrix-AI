@@ -163,7 +163,6 @@ export default function CampaignHubPage() {
     try {
       const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, {
         wabaId: waConfig.wabaId,
-        accessToken: waConfig.accessToken,
       });
       if (res.success) setMetaTemplates(res.templates?.filter((t: any) => t.status === "APPROVED") || []);
     } catch (e) {

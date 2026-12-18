@@ -154,7 +154,7 @@ export default function SolarQuotationDetailPage(props: { params: { id: string }
 
       const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
-        { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        { phoneId: waConfig.phoneId },
         targetPhone,
         templateName,
         waConfig.posLanguageCode || "en_IN",
