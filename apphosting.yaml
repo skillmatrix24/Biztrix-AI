@@ -28,3 +28,13 @@ env:
   # - variable: GEMINI_API_KEY
   #   secret: GEMINI_API_KEY
   #   availability: [RUNTIME]
+  # Platform billing (Biztrix's own Razorpay account):
+  # - variable: PLATFORM_RAZORPAY_KEY_ID
+  #   secret: PLATFORM_RAZORPAY_KEY_ID
+  #   availability: [RUNTIME]
+  # - variable: PLATFORM_RAZORPAY_KEY_SECRET
+  #   secret: PLATFORM_RAZORPAY_KEY_SECRET
+  #   availability: [RUNTIME]
+  # - variable: PLATFORM_RAZORPAY_WEBHOOK_SECRET
+  #   secret: PLATFORM_RAZORPAY_WEBHOOK_SECRET
+  #   availability: [RUNTIME]

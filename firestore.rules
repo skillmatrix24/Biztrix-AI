@@ -769,6 +769,12 @@ service cloud.firestore {
         allow write: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
 
+      // PLATFORM BILLING (server-only writes via Admin SDK; members may read their plan state)
+      match /platformSubscriptions/{moduleId} {
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow write: if false;
+      }
+
       match /notifications/{notifId} {
         allow read: if isSignedIn() && (resource.data.recipientId == request.auth.uid || isBusinessMember(businessId) || isPlatformOwner());
         allow create: if isBusinessMember(businessId) || isPlatformOwner();
