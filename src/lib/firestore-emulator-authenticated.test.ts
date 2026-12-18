@@ -32,7 +32,8 @@ import { initializeAdmin } from '@/firebase/admin';
 
 const PROJECT_ID = 'studio-763845891-d07da';
 const FIRESTORE_HOST = '127.0.0.1';
-const FIRESTORE_PORT = 8080;
+// emulators:exec sets FIRESTORE_EMULATOR_HOST from firebase.json (8085); 8080 is the CLI default.
+const FIRESTORE_PORT = Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] || 8080);
 const AUTH_URL = 'http://127.0.0.1:9099';
 
 // Setup and seed test data via Admin SDK
@@ -390,7 +391,7 @@ test('11. [RUNTIME] Billing fields are locked: admins cannot unlock modules or p
   const bizRef = doc(adminClient.db, 'businesses', 'biz_alpha');
   try {
     await expectDenied(updateDoc(bizRef, { activeAddonIds: ['suite_enterprise'] }), 'admin must not self-activate modules');
-    await expectDenied(updateDoc(bizRef, { status: 'pro' }), 'admin must not set pro status');
+    await expectDenied(updateDoc(bizRef, { status: 'active_pro' }), 'admin must not change plan status');
     await expectDenied(updateDoc(bizRef, { trialEndDate: new Date(Date.now() + 365 * 86400000) }), 'admin must not extend trial');
     await updateDoc(bizRef, { name: 'Alpha Enterprises Renamed' }); // ordinary settings still work
 

@@ -108,8 +108,8 @@ test('[RUNTIME EMULATOR] 5. Anonymous user can read public branding configuratio
   const { app, db } = createClientApp('anon_app_5');
   try {
     const docRef = doc(db, 'system', 'config', 'branding', 'main');
-    const snap = await getDoc(docRef);
-    assert.equal(snap.exists(), false); // Allowed read
+    // Read must be allowed (no throw); the doc may exist when another suite seeded it first.
+    await getDoc(docRef);
   } finally {
     await deleteApp(app);
   }
