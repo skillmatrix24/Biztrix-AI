@@ -74,11 +74,15 @@ export default function GlobalContactHub() {
         syncedCustomerPhones.add(String(cData.phone).replace(/\D/g, "").slice(-10));
         const contactRef = doc(firestore, "businesses", businessId, "globalContacts", cData.phone);
         
-        // Step 3A.2: Strictly preserve customer's affirmative marketing consent status (defaults to false if missing)
-        const hasConsent = cData.whatsappOptIn === true;
+        // Step 3A.2 / 3B.3.3: Strictly preserve customer's affirmative marketing consent & verification classification
+        const hasConsent = cData.whatsappOptIn === true && cData.whatsappConsentStatus !== "opted_out";
         const consentPayload = {
           whatsappOptIn: hasConsent,
           whatsappConsentStatus: cData.whatsappConsentStatus || (hasConsent ? "opted_in" : "opted_out"),
+          ...(cData.whatsappConsentVerificationLevel ? { whatsappConsentVerificationLevel: cData.whatsappConsentVerificationLevel } : {}),
+          ...(cData.whatsappConsentDigitallyVerified !== undefined ? { whatsappConsentDigitallyVerified: cData.whatsappConsentDigitallyVerified } : {}),
+          ...(cData.whatsappConsentEvidenceType ? { whatsappConsentEvidenceType: cData.whatsappConsentEvidenceType } : {}),
+          ...(cData.whatsappConsentEvidenceRef ? { whatsappConsentEvidenceRef: cData.whatsappConsentEvidenceRef } : {}),
           ...(cData.whatsappConsentTimestamp ? { whatsappConsentTimestamp: cData.whatsappConsentTimestamp } : {}),
           ...(cData.whatsappConsentSource ? { whatsappConsentSource: cData.whatsappConsentSource } : {}),
         };
@@ -121,10 +125,14 @@ export default function GlobalContactHub() {
           if (!cData.phone) continue;
 
           const contactRef = doc(firestore, "businesses", businessId, "globalContacts", cData.phone);
-          const hasConsent = cData.whatsappOptIn === true;
+          const hasConsent = cData.whatsappOptIn === true && cData.whatsappConsentStatus !== "opted_out";
           const consentPayload = {
             whatsappOptIn: hasConsent,
             whatsappConsentStatus: cData.whatsappConsentStatus || (hasConsent ? "opted_in" : "opted_out"),
+            ...(cData.whatsappConsentVerificationLevel ? { whatsappConsentVerificationLevel: cData.whatsappConsentVerificationLevel } : {}),
+            ...(cData.whatsappConsentDigitallyVerified !== undefined ? { whatsappConsentDigitallyVerified: cData.whatsappConsentDigitallyVerified } : {}),
+            ...(cData.whatsappConsentEvidenceType ? { whatsappConsentEvidenceType: cData.whatsappConsentEvidenceType } : {}),
+            ...(cData.whatsappConsentEvidenceRef ? { whatsappConsentEvidenceRef: cData.whatsappConsentEvidenceRef } : {}),
             ...(cData.whatsappConsentTimestamp ? { whatsappConsentTimestamp: cData.whatsappConsentTimestamp } : {}),
             ...(cData.whatsappConsentSource ? { whatsappConsentSource: cData.whatsappConsentSource } : {}),
           };

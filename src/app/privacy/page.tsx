@@ -221,7 +221,7 @@ export default function PrivacyPolicyPage() {
         </p>
         <ul className="list-disc pl-5 space-y-1.5 text-xs text-slate-600 leading-relaxed">
           <li><strong>Active Tenant Workspaces:</strong> Data is retained for the active lifecycle of the merchant&apos;s subscription.</li>
-          <li><strong>Statutory Tax &amp; Accounting Records:</strong> B2B subscription invoices, payment ledgers, and cashbooks must be retained for 72 months from the due date of furnishing the annual return under Section 36 of the <em>Central Goods and Services Tax Act, 2017</em> and Indian commercial laws. Non-accounting operational customer data is not retained beyond necessity.</li>
+          <li><strong>Statutory Tax &amp; Accounting Records:</strong> B2B subscription invoices, payment ledgers, and cashbooks must be retained for 72 months from the due date of furnishing the annual return (Section 44) under Section 36 of the <em>Central Goods and Services Tax Act, 2017</em> (extended where subject to proceedings under Chapter XVIII or an investigation for an offence under Chapter XIX) and Indian commercial laws. Non-accounting operational customer data and marketing leads are permanently purged upon workspace closure.</li>
           <li><strong>Cybersecurity Logs:</strong> ICT system logs and access records are maintained for 180 days pursuant to CERT-In Direction No. 20(3)/2022-CERT-In under Section 70B of the IT Act.</li>
           <li><strong>Stale Trial Workspaces:</strong> Inactive trial accounts are subject to administrative cleanup following a 30-day soft retention window, preceded by automated re-engagement warnings.</li>
         </ul>

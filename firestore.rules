@@ -98,6 +98,15 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Platform-wide rate limits (Server Admin SDK only - completely blocked from browser SDK)
+    match /_system_rate_limits/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /rate_limits/{document=**} {
+      allow read, write: if false;
+    }
+
     // --- BUSINESS & USER HELPERS ---
 
     function isBusinessMember(businessId) {
@@ -143,6 +152,80 @@ service cloud.firestore {
     function isStockValid() {
       // Prevents writing a document with negative stock
       return request.resource == null || !('stock' in request.resource.data) || request.resource.data.stock >= 0;
+    }
+
+    // --- STEP 3B.3.4: CONSENT FIELD INTEGRITY HELPERS ---
+
+    /**
+     * Authoritative list of protected consent evidence, audit, and verification fields.
+     * Direct client modification of these fields is strictly forbidden.
+     * All evidence verification and consent state transitions must execute via Admin SDK server actions.
+     */
+    function protectedConsentKeys() {
+      return [
+        'whatsappConsentVerificationLevel',
+        'whatsappConsentEvidenceType',
+        'whatsappConsentEvidenceRef',
+        'whatsappConsentDigitallyVerified',
+        'whatsappConsentVerifiedAt',
+        'whatsappConsentVerifiedInboundDocId',
+        'whatsappConsentVerifiedPhoneNumberId',
+        'whatsappConsentAttestedByUid',
+        'whatsappConsentAttestedByEmail',
+        'whatsappConsentAttestedByRole',
+        'whatsappConsentAttestationStatement',
+        'whatsappConsentActor',
+        'whatsappConsentSource',
+        'whatsappConsentTimestamp',
+        'whatsappConsentTextVersion',
+        'whatsapp_opt_in',
+        'whatsapp_consent',
+        'consent',
+        'whatsappConsent'
+      ];
+    }
+
+    /**
+     * Rejects unauthorized customer creation with forged consent fields.
+     * Browser clients cannot create customers with whatsappOptIn == true,
+     * status == 'opted_in', non-empty evidence fields, or bypass alias objects.
+     */
+    function hasForgedConsentOnCreate() {
+      let d = request.resource.data;
+      return (
+        ('whatsappOptIn' in d && d.whatsappOptIn == true) ||
+        ('whatsappConsentStatus' in d && d.whatsappConsentStatus == 'opted_in') ||
+        ('whatsappConsentVerificationLevel' in d && d.whatsappConsentVerificationLevel != 'none') ||
+        ('whatsappConsentDigitallyVerified' in d && d.whatsappConsentDigitallyVerified == true) ||
+        ('whatsappConsentEvidenceType' in d) ||
+        ('whatsappConsentEvidenceRef' in d) ||
+        ('whatsappConsentVerifiedAt' in d) ||
+        ('whatsappConsentVerifiedInboundDocId' in d) ||
+        ('whatsappConsentVerifiedPhoneNumberId' in d) ||
+        ('whatsappConsentAttestedByUid' in d) ||
+        ('whatsappConsentAttestedByEmail' in d) ||
+        ('whatsappConsentAttestedByRole' in d) ||
+        ('whatsappConsentAttestationStatement' in d) ||
+        ('whatsappConsentActor' in d) ||
+        ('whatsapp_opt_in' in d && d.whatsapp_opt_in == true) ||
+        ('whatsapp_consent' in d) ||
+        ('consent' in d) ||
+        ('whatsappConsent' in d)
+      );
+    }
+
+    /**
+     * Rejects unauthorized customer updates modifying protected consent fields.
+     * Prevents browser clients from flipping whatsappOptIn from false to true,
+     * modifying evidence references or verification levels, or injecting bypass fields.
+     */
+    function hasIllegalConsentUpdate() {
+      let diff = request.resource.data.diff(resource.data).affectedKeys();
+      return (
+        diff.hasAny(protectedConsentKeys()) ||
+        (diff.hasAny(['whatsappOptIn']) && request.resource.data.whatsappOptIn == true) ||
+        (diff.hasAny(['whatsappConsentStatus']) && request.resource.data.whatsappConsentStatus == 'opted_in')
+      );
     }
 
     // --- TOP-LEVEL & COLLECTION GROUP: INVITES ---
@@ -299,6 +382,36 @@ service cloud.firestore {
       allow write: if false; // Writes strictly restricted to server-side Admin SDK / verified server actions
     }
 
+    // --- STATUTORY GRIEVANCE REDRESSAL (IT Intermediary Rules & DPDP Section 13) ---
+    // User can read their own grievance; Business Admin can read tenant-associated grievances; Platform Owner can read all.
+    // Client SDK direct writes are strictly denied (all creation, updates, and status changes route through Admin SDK).
+    match /grievanceRequests/{grievanceId} {
+      allow read: if isPlatformOwner() || (
+        isSignedIn() && (
+          resource.data.userId == request.auth.uid ||
+          (resource.data.businessId != null && isBusinessAdmin(resource.data.businessId))
+        )
+      );
+      allow write: if false;
+    }
+
+    // --- DATA RIGHTS REQUESTS (DPDP Act 2023 & Meta Developer Policies) ---
+    // User can read their own requests; Platform Owner can read all.
+    // Client SDK direct writes are strictly denied (Admin SDK server actions only).
+    match /dataRightsRequests/{requestId} {
+      allow read: if isPlatformOwner() || (
+        isSignedIn() && resource.data.userId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // --- STATUTORY COMPLIANCE AUDIT TRAIL ---
+    // Platform Owner read only; Client writes strictly denied.
+    match /complianceAudit/{auditId} {
+      allow read: if isPlatformOwner();
+      allow write: if false;
+    }
+
     // --- BUSINESS SCOPED RULES ---
 
     match /businesses/{businessId} {
@@ -379,6 +492,16 @@ service cloud.firestore {
 
       // PRIVATE CONFIG (Credentials Vault - Server Admin SDK only, completely blocked from browser SDK)
       match /privateConfig/{document=**} {
+        allow read, write: if false;
+      }
+
+      // OTP CHALLENGES (Server-authoritative cryptographic verification - strictly blocked from browser SDK)
+      match /otp_challenges/{challengeId} {
+        allow read, write: if false;
+      }
+
+      // TENANT RATE LIMITS (Server Admin SDK transactional counters - strictly blocked from browser SDK)
+      match /rate_limits/{limitId} {
         allow read, write: if false;
       }
 
@@ -508,7 +631,10 @@ service cloud.firestore {
       }
 
       match /globalContacts/{contactId} {
-        allow read, write: if isBusinessMember(businessId) || isPlatformOwner();
+        allow read: if isBusinessMember(businessId) || isPlatformOwner();
+        allow create: if (isBusinessMember(businessId) && !hasForgedConsentOnCreate()) || isPlatformOwner();
+        allow update: if (isBusinessMember(businessId) && !hasIllegalConsentUpdate()) || isPlatformOwner();
+        allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
 
       match /contactGroups/{groupId} {
@@ -655,24 +781,24 @@ service cloud.firestore {
         allow read: if isBusinessMember(businessId) ||
           (resource.data.customerId != null && isTargetCustomer(businessId, resource.data.customerId)) ||
           isPlatformOwner();
-        allow create, delete: if isBusinessMember(businessId) || isPlatformOwner();
-        allow update: if isBusinessMember(businessId) ||
-          (resource.data.customerId != null && isTargetCustomer(businessId, resource.data.customerId)) ||
-          isPlatformOwner();
+        // Server-authoritative card issuance: direct browser SDK create is strictly denied
+        allow create: if isPlatformOwner();
+        allow update: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
 
       // --- PILLAR 2: CUSTOMER PRIVACY, LEADS & ANTI-LEAKAGE RULES ---
 
-      // CUSTOMER DIRECTORY & UDHAAR KHATA (Anti-Theft Deletion Lock)
+      // CUSTOMER DIRECTORY & UDHAAR KHATA (Anti-Theft Deletion Lock & Step 3B.3.4 Consent Field Protection)
       match /customers/{customerId} {
         allow read: if isBusinessMember(businessId) ||
           isTargetCustomer(businessId, customerId) ||
           isPlatformOwner();
-        allow create: if isBusinessMember(businessId) || isPlatformOwner();
-        allow update: if isBusinessMember(businessId) ||
+        allow create: if (isBusinessMember(businessId) && !hasForgedConsentOnCreate()) || isPlatformOwner();
+        allow update: if isPlatformOwner() ||
+          (isBusinessMember(businessId) && !hasIllegalConsentUpdate()) ||
           (isTargetCustomer(businessId, customerId) &&
-           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['events', 'email', 'dob', 'anniversary', 'gender', 'city', 'address', 'profileBonusClaimed', 'updatedAt'])) ||
-          isPlatformOwner();
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['events', 'email', 'dob', 'anniversary', 'gender', 'city', 'address', 'profileBonusClaimed', 'updatedAt']));
         // Deletion locked to Admin/Owner only (Staff cannot delete customer records or debtor ledgers)
         allow delete: if isBusinessAdmin(businessId) || isPlatformOwner();
       }
@@ -822,6 +948,23 @@ service cloud.firestore {
 
       // STATUTORY CONSENT AUDIT RECORDS (Admin read, Writes strictly Server Admin SDK)
       match /consentRecords/{recordId} {
+        allow read: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow write: if false;
+      }
+
+      // AUTHORITATIVE META HMAC-VERIFIED INBOUND WHATSAPP MESSAGES (Writes strictly Server Admin SDK)
+      match /whatsappInboundMessages/{msgId} {
+        allow read: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow write: if false;
+      }
+
+      // TENANT-ASSOCIATED GRIEVANCES & DATA RIGHTS REQUESTS (Admin read, Writes strictly Server Admin SDK)
+      match /grievanceRequests/{grievanceId} {
+        allow read: if isBusinessAdmin(businessId) || isPlatformOwner();
+        allow write: if false;
+      }
+
+      match /dataRightsRequests/{requestId} {
         allow read: if isBusinessAdmin(businessId) || isPlatformOwner();
         allow write: if false;
       }

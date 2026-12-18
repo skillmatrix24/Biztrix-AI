@@ -1,0 +1,154 @@
+"use server";
+
+import { headers } from "next/headers";
+import {
+  verifyOtpDispatchAllowed,
+  evaluateRateLimit,
+  RATE_LIMIT_POLICIES,
+  extractClientIp,
+  hashRateLimitKey,
+} from "@/lib/server/rate-limit";
+
+/**
+ * ============================================================================
+ * BIZTRIX STEP 3C.2 — AUTHENTICATION & OTP PRE-DISPATCH RATE LIMIT ACTIONS
+ * ============================================================================
+ * Server actions providing distributed, multi-instance rate limiting and abuse
+ * deterrence before triggering costly third-party or client-side auth operations
+ * (e.g. Firebase Phone SMS dispatch, email brute-force protection).
+ * ============================================================================
+ */
+
+export interface PreDispatchCheckResult {
+  allowed: boolean;
+  retryAfterSeconds?: number;
+  error?: string;
+  reason?: "LIMIT_EXCEEDED" | "COOLDOWN_ACTIVE" | "STORAGE_UNAVAILABLE";
+}
+
+/**
+ * Server-enforced verification before Firebase Phone Auth initiates SMS dispatch.
+ * Enforces:
+ * - 3 attempts per phone per 15 minutes.
+ * - Minimum 60-second cooldown between consecutive SMS requests.
+ * - IP burst protection.
+ */
+export async function checkPhoneOtpDispatchAllowedAction(params: {
+  phoneNumber: string;
+  purpose?: string;
+}): Promise<PreDispatchCheckResult> {
+  const { phoneNumber, purpose = "phone_auth" } = params;
+
+  if (!phoneNumber || typeof phoneNumber !== "string") {
+    return {
+      allowed: false,
+      error: "Phone number is required.",
+    };
+  }
+
+  let clientIp = "unknown_ip";
+  try {
+    const h = await headers();
+    clientIp = extractClientIp(() => Object.fromEntries(h.entries()));
+  } catch {
+    // In environments or test mocks where headers() is unavailable
+  }
+
+  const result = await verifyOtpDispatchAllowed({
+    phone: phoneNumber,
+    clientIp,
+    purpose,
+  });
+
+  return {
+    allowed: result.allowed,
+    retryAfterSeconds: result.retryAfterSeconds,
+    error: result.error,
+    reason: result.reason,
+  };
+}
+
+/**
+ * Pre-flight check for email login attempts to deter distributed credential stuffing.
+ * Checks IP burst limits and progressive threshold for repeated failures.
+ */
+export async function checkEmailLoginRateLimitAction(params: {
+  email: string;
+}): Promise<{ allowed: boolean; retryAfterSeconds?: number; error?: string }> {
+  const { email } = params;
+  if (!email || typeof email !== "string") {
+    return { allowed: true };
+  }
+
+  let clientIp = "unknown_ip";
+  try {
+    const h = await headers();
+    clientIp = extractClientIp(() => Object.fromEntries(h.entries()));
+  } catch {
+    // Ignore header extraction failure
+  }
+
+  // Check IP burst limit
+  if (clientIp !== "unknown_ip") {
+    const ipCheck = await evaluateRateLimit({
+      dimension: "ip_burst",
+      identifier: clientIp,
+      policy: RATE_LIMIT_POLICIES.IP_BURST,
+      failClosed: false,
+    });
+    if (!ipCheck.allowed) {
+      return {
+        allowed: false,
+        retryAfterSeconds: ipCheck.retryAfterSeconds,
+        error: `Too many login requests from your connection. Please retry in ${ipCheck.retryAfterSeconds} seconds.`,
+      };
+    }
+  }
+
+  // Check Email failed attempt rate
+  const emailKey = hashRateLimitKey("email_login", email);
+  const emailCheck = await evaluateRateLimit({
+    dimension: "email_login_attempts",
+    identifier: emailKey,
+    policy: RATE_LIMIT_POLICIES.EMAIL_LOGIN_ATTEMPTS,
+    failClosed: false,
+  });
+
+  if (!emailCheck.allowed) {
+    return {
+      allowed: false,
+      retryAfterSeconds: emailCheck.retryAfterSeconds,
+      error: `Too many sign-in attempts for this account. Please wait ${Math.ceil(
+        (emailCheck.retryAfterSeconds || 60) / 60
+      )} minutes before trying again or use password reset.`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+/**
+ * Records a failed credential attempt against an email and IP address.
+ * NEVER accepts or stores password data. Only increments atomic counter.
+ */
+export async function recordFailedLoginAttemptAction(params: {
+  email: string;
+}): Promise<{ recorded: boolean }> {
+  const { email } = params;
+  if (!email || typeof email !== "string") {
+    return { recorded: false };
+  }
+
+  try {
+    const emailKey = hashRateLimitKey("email_login", email);
+    await evaluateRateLimit({
+      dimension: "email_login_attempts",
+      identifier: emailKey,
+      policy: RATE_LIMIT_POLICIES.EMAIL_LOGIN_ATTEMPTS,
+      failClosed: false,
+    });
+    return { recorded: true };
+  } catch {
+    return { recorded: false };
+  }
+}

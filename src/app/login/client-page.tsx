@@ -31,6 +31,11 @@ import { doc, getDoc, setDoc, serverTimestamp, collection, collectionGroup, quer
 import { toast } from "@/hooks/use-toast";
 import { addDays } from "date-fns";
 import { ConfirmationResult } from "firebase/auth";
+import {
+  checkPhoneOtpDispatchAllowedAction,
+  checkEmailLoginRateLimitAction,
+  recordFailedLoginAttemptAction,
+} from "@/app/actions/auth-rate-limit-actions";
 
 const GoogleIcon = () => (
   <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -462,6 +467,14 @@ export default function LoginPage() {
     setIsCredentialError(false);
 
     try {
+      // 1. Check server-side email & IP login rate limits
+      const preCheck = await checkEmailLoginRateLimitAction({ email });
+      if (!preCheck.allowed) {
+        setLoading(false);
+        setError(preCheck.error || "Too many sign-in attempts. Please wait a few minutes before trying again.");
+        return;
+      }
+
       const cred = await initiateEmailSignIn(auth, email, password);
       await provisionMissingProfile(cred.user);
       if (typeof window !== "undefined") {
@@ -478,6 +491,8 @@ export default function LoginPage() {
         errCode === "auth/user-not-found" ||
         errCode === "auth/wrong-password"
       ) {
+        // Record failed attempt on server for progressive throttling
+        recordFailedLoginAttemptAction({ email }).catch(() => {});
         setIsCredentialError(true);
         setError("Invalid email or password. If you received a team invitation, please create your account or use 'Sign in with Google' with your invited email.");
       } else if (errCode === "auth/too-many-requests") {
@@ -502,8 +517,26 @@ export default function LoginPage() {
     setError(null);
     setIsCredentialError(false);
     try {
-      const verifier = setupRecaptcha(auth, 'recaptcha-container');
       const formattedPhone = phone.startsWith('+') ? phone : `+91${phone}`;
+
+      // Server-side distributed pre-dispatch rate limit check
+      const dispatchCheck = await checkPhoneOtpDispatchAllowedAction({
+        phoneNumber: formattedPhone,
+        purpose: "login_otp",
+      });
+
+      if (!dispatchCheck.allowed) {
+        setLoading(false);
+        setError(dispatchCheck.error || "Too many OTP requests. Please wait before requesting another code.");
+        toast({
+          variant: "destructive",
+          title: "Request Throttled",
+          description: dispatchCheck.error || "Please wait before requesting a new code.",
+        });
+        return;
+      }
+
+      const verifier = setupRecaptcha(auth, 'recaptcha-container');
       const result = await initiatePhoneSignIn(auth, formattedPhone, verifier);
       setConfirmationResult(result);
       setOtpSent(true);
@@ -511,7 +544,11 @@ export default function LoginPage() {
       toast({ title: "OTP Sent", description: "Please check your mobile for the verification code." });
     } catch (err: any) {
       console.warn("Phone OTP request notice:", err?.code || err?.message);
-      setError(err?.message || "Could not send OTP. Try again.");
+      if (err?.code === "auth/too-many-requests") {
+        setError("Firebase has temporarily blocked SMS requests from this device or number due to unusual activity. Please wait 15 minutes.");
+      } else {
+        setError(err?.message || "Could not send OTP. Try again.");
+      }
     } finally {
       setLoading(false);
     }

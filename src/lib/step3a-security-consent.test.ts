@@ -243,15 +243,20 @@ test('[STEP 3A - TASK 3] Marketing Opt-In - CRM Lead conversion defaults whatsap
   assert.ok(leadsContent.includes('whatsappConsentStatus: "unspecified",'), 'leads conversion must set whatsappConsentStatus: unspecified');
 });
 
-test('[STEP 3A - TASK 3] Marketing Opt-In - Affirmative consent logs metadata (timestamp, source, status)', () => {
+test('[STEP 3A - TASK 3] Marketing Opt-In - Affirmative consent logs metadata (timestamp, source, status) via server verification', () => {
   const dialogPath = path.join(process.cwd(), 'src/app/billing/components/NewCustomerDialog.tsx');
   const content = fs.readFileSync(dialogPath, 'utf8');
+  const consentActionsContent = fs.readFileSync(
+    path.join(process.cwd(), 'src/app/actions/consent-actions.ts'),
+    'utf8'
+  );
 
-  // Verify consent logging on save
+  // Verify safe default client metadata and server-delegated opt-in verification
   assert.ok(content.includes('whatsappConsentTimestamp: new Date().toISOString()'), 'Must record ISO timestamp');
   assert.ok(content.includes('whatsappConsentSource: "pos_counter"'), 'Must record consent source as pos_counter');
-  assert.ok(content.includes('whatsappConsentStatus: "opted_in"'), 'Must record consent status opted_in on affirmative check');
-  assert.ok(content.includes('whatsappConsentStatus: "opted_out"'), 'Must record consent status opted_out when unchecked');
+  assert.ok(content.includes('whatsappConsentStatus: "opted_out"'), 'Client write must default to opted_out');
+  assert.ok(content.includes('recordWhatsAppConsentEventAction'), 'Must delegate affirmative opt-in to server action');
+  assert.ok(consentActionsContent.includes('isOptIn ? "opted_in" : "opted_out"'), 'Server action must set opted_in only after verification');
 });
 
 test('[STEP 3A - TASK 4] Security Claims - Login page contains neutral HTTPS text without unsupported claims', () => {

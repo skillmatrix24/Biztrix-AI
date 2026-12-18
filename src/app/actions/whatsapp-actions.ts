@@ -3,6 +3,22 @@
 import { initializeAdmin } from '@/firebase/admin';
 import { authenticateMerchantServer } from '@/firebase/server-auth';
 import { isPermissionDeniedError, restGetDoc } from '@/firebase/firestore-rest';
+import {
+  createAuthoritativeOtpChallenge,
+  verifyAuthoritativeOtpChallenge,
+  consumeVerifiedOtpChallenge,
+} from '@/lib/server/otp-service';
+import {
+  hashRateLimitKey,
+  normalizePhoneNumber,
+} from '@/lib/server/rate-limit';
+import {
+  type TrustedTemplateDefinition,
+  TRUSTED_TRANSACTIONAL_REGISTRY,
+  KNOWN_TRANSACTIONAL_TEMPLATES,
+  type TemplateClassification,
+  type TemplateClassificationResult,
+} from '@/lib/compliance-constants';
 
 /**
  * @fileOverview WhatsApp Server Actions for Meta Cloud API integration.
@@ -59,19 +75,6 @@ async function verifyEntitlement(businessId: string): Promise<{ isEntitled: bool
  * 
  * Mixed promotional/transactional templates are STRICTLY FORBIDDEN from this registry.
  */
-import {
-  TrustedTemplateDefinition,
-  TRUSTED_TRANSACTIONAL_REGISTRY,
-  KNOWN_TRANSACTIONAL_TEMPLATES,
-  TemplateClassification,
-  TemplateClassificationResult,
-} from '@/lib/compliance-constants';
-
-export type {
-  TrustedTemplateDefinition,
-  TemplateClassification,
-  TemplateClassificationResult,
-};
 
 export async function getTrustedTransactionalRegistry(): Promise<Record<string, TrustedTemplateDefinition>> {
   return TRUSTED_TRANSACTIONAL_REGISTRY;
@@ -162,12 +165,12 @@ export async function verifyRecipientMarketingConsent(
 
       if (custSnap.exists) {
         const cData = custSnap.data();
-        if (cData?.whatsappOptIn === true) {
+        if (cData?.whatsappOptIn === true && cData?.whatsappConsentStatus !== "opted_out") {
           return { hasConsent: true, status: cData?.whatsappConsentStatus || "opted_in" };
         }
         return { 
           hasConsent: false, 
-          reason: cData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          reason: cData?.whatsappOptIn === false || cData?.whatsappConsentStatus === "opted_out" ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
           status: cData?.whatsappConsentStatus || "opted_out"
         };
       }
@@ -180,12 +183,12 @@ export async function verifyRecipientMarketingConsent(
 
       if (!custQuery.empty) {
         const cData = custQuery.docs[0].data();
-        if (cData?.whatsappOptIn === true) {
+        if (cData?.whatsappOptIn === true && cData?.whatsappConsentStatus !== "opted_out") {
           return { hasConsent: true, status: cData?.whatsappConsentStatus || "opted_in" };
         }
         return { 
           hasConsent: false, 
-          reason: cData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          reason: cData?.whatsappOptIn === false || cData?.whatsappConsentStatus === "opted_out" ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
           status: cData?.whatsappConsentStatus || "opted_out"
         };
       }
@@ -198,12 +201,12 @@ export async function verifyRecipientMarketingConsent(
       const contactSnap = await contactDocRef.get();
       if (contactSnap.exists) {
         const gData = contactSnap.data();
-        if (gData?.whatsappOptIn === true) {
+        if (gData?.whatsappOptIn === true && gData?.whatsappConsentStatus !== "opted_out") {
           return { hasConsent: true, status: gData?.whatsappConsentStatus || "opted_in" };
         }
         return { 
           hasConsent: false, 
-          reason: gData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          reason: gData?.whatsappOptIn === false || gData?.whatsappConsentStatus === "opted_out" ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
           status: gData?.whatsappConsentStatus || "opted_out"
         };
       }
@@ -218,12 +221,12 @@ export async function verifyRecipientMarketingConsent(
 
       if (!contactQuery.empty) {
         const gData = contactQuery.docs[0].data();
-        if (gData?.whatsappOptIn === true) {
+        if (gData?.whatsappOptIn === true && gData?.whatsappConsentStatus !== "opted_out") {
           return { hasConsent: true, status: gData?.whatsappConsentStatus || "opted_in" };
         }
         return { 
           hasConsent: false, 
-          reason: gData?.whatsappOptIn === false ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
+          reason: gData?.whatsappOptIn === false || gData?.whatsappConsentStatus === "opted_out" ? "EXPLICIT_OPT_OUT" : "MISSING_AFFIRMATIVE_CONSENT",
           status: gData?.whatsappConsentStatus || "opted_out"
         };
       }
@@ -605,78 +608,129 @@ export async function sendTestWhatsAppMessage(
  * 1. Formats recipient phone with international country code (e.g. 91...)
  * 2. Fetches business and WhatsApp settings
  * 3. Tries Meta WhatsApp Cloud API (Template or Text)
- * 4. Generates direct wa.me fallback link so staff/customer can open WhatsApp directly
- * 5. Returns status, error details, and staff override code
+ * 4. Never returns plaintext OTP or plaintext OTP link in response
+ * 5. Uses server-authoritative challenge generation and distributed rate limiting
  */
 export async function sendMemberVerificationOtpAction(
   businessId: string,
   customerPhone: string,
   customerName: string,
-  otpCode: string,
+  _ignoredClientOtp?: string,
   idToken?: string
 ): Promise<{
   success: boolean;
-  method?: "meta_template" | "meta_text" | "fallback_link";
+  method?: "meta_template" | "meta_text" | "none";
   error?: string;
   waLink: string;
   otp: string;
+  challengeId?: string;
 }> {
+  // 1. Mandatory Merchant Authentication & RBAC Verification
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return {
+      success: false,
+      error: "UNAUTHORIZED: Merchant authentication token (idToken) is mandatory for in-store verification.",
+      waLink: "",
+      otp: "",
+    };
+  }
+
+  if (!businessId || typeof businessId !== "string" || !businessId.trim()) {
+    return {
+      success: false,
+      error: "Business ID is required.",
+      waLink: "",
+      otp: "",
+    };
+  }
+
+  const authRes = await authenticateMerchantServer({
+    idToken,
+    requestedBusinessId: businessId,
+    allowedRoles: ["owner", "admin", "manager", "staff"],
+  });
+
+  if (!authRes.authorized) {
+    return {
+      success: false,
+      error: `UNAUTHORIZED: ${authRes.error || "Merchant authorization failed."}`,
+      waLink: "",
+      otp: "",
+    };
+  }
+
   let cleanPhone = (customerPhone || "").replace(/\D/g, "");
   if (cleanPhone.startsWith("0")) cleanPhone = cleanPhone.substring(1);
   if (cleanPhone.length === 10) cleanPhone = `91${cleanPhone}`;
 
-  const messageText = `Namaste ${customerName || "Customer"}! Your Biztrix verification code for membership card issuance is: *${otpCode}*. (Valid for 10 minutes. Please share this code with counter staff to activate your card).`;
-  const waLink = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`;
-
-  if (!businessId) {
+  if (!cleanPhone || cleanPhone.length < 10) {
     return {
       success: false,
-      method: "fallback_link",
-      error: "Business ID is missing.",
-      waLink,
-      otp: otpCode
+      error: "Valid customer mobile number is required.",
+      waLink: "",
+      otp: "",
     };
   }
 
+  // 2. Server-Authoritative Cryptographic Challenge Creation & Distributed Rate Limiting
+  // Enforces 3 attempts / 15m per phone, 5 / 15m per business, and 60s cooldown atomically
+  const challengeRes = await createAuthoritativeOtpChallenge({
+    businessId,
+    phone: cleanPhone,
+    purpose: "membership_issuance",
+  });
+
+  if (!challengeRes.success || !challengeRes.rawOtpForDispatch || !challengeRes.challengeId) {
+    return {
+      success: false,
+      error: challengeRes.error || "Rate limit exceeded or challenge creation failed.",
+      waLink: "",
+      otp: "",
+      challengeId: challengeRes.challengeId,
+    };
+  }
+
+  const authoritativeOtp = challengeRes.rawOtpForDispatch;
+  const challengeId = challengeRes.challengeId;
+
+  // 3. Retrieve business WhatsApp credentials via Admin SDK
   let bizData: Record<string, any> | undefined;
   let adminPermissionDenied = false;
 
   try {
     const { db } = initializeAdmin();
-    const bizSnap = await db.collection('businesses').doc(businessId).get();
+    const bizSnap = await db.collection("businesses").doc(businessId).get();
     if (!bizSnap.exists) {
       return {
         success: false,
-        method: "fallback_link",
         error: "Business profile not found.",
-        waLink,
-        otp: otpCode
+        waLink: "",
+        otp: "",
+        challengeId,
       };
     }
     bizData = bizSnap.data();
   } catch (adminErr: any) {
     if (isPermissionDeniedError(adminErr)) {
       adminPermissionDenied = true;
-      if (idToken) {
-        try {
-          const restSnap = await restGetDoc(`businesses/${businessId}`, idToken);
-          if (restSnap.exists) {
-            bizData = restSnap.data();
-          }
-        } catch (restErr: any) {
-          if (!isPermissionDeniedError(restErr)) {
-            console.warn("sendMemberVerificationOtpAction REST fallback warning:", restErr?.message || restErr);
-          }
+      try {
+        const restSnap = await restGetDoc(`businesses/${businessId}`, idToken);
+        if (restSnap.exists) {
+          bizData = restSnap.data();
+        }
+      } catch (restErr: any) {
+        if (!isPermissionDeniedError(restErr)) {
+          console.warn("sendMemberVerificationOtpAction REST fallback warning:", restErr?.message || restErr);
         }
       }
     } else {
       console.error("sendMemberVerificationOtpAction lookup error:", adminErr);
       return {
         success: false,
-        method: "fallback_link",
-        error: "Could not load business WhatsApp settings. Use the 1-click WhatsApp link below or Staff Override code.",
-        waLink,
-        otp: otpCode
+        error: "Could not load business WhatsApp configuration.",
+        waLink: "",
+        otp: "",
+        challengeId,
       };
     }
   }
@@ -684,18 +738,18 @@ export async function sendMemberVerificationOtpAction(
   if (!bizData) {
     return {
       success: false,
-      method: "fallback_link",
       error: adminPermissionDenied
-        ? "Direct WhatsApp API dispatch requires server IAM access in this preview environment. Use the 1-click WhatsApp link below or Staff Override code."
+        ? "WhatsApp API dispatch requires server IAM access."
         : "Business profile not found.",
-      waLink,
-      otp: otpCode
+      waLink: "",
+      otp: "",
+      challengeId,
     };
   }
 
   const waConfig = bizData?.whatsappApiConfig;
 
-  // Retrieve token (skip Admin SDK call if we already detected permission denial)
+  // Retrieve token
   const { accessToken } = adminPermissionDenied
     ? { accessToken: null }
     : await verifyEntitlement(businessId);
@@ -705,25 +759,26 @@ export async function sendMemberVerificationOtpAction(
   if (!phoneId || !token) {
     return {
       success: false,
-      method: "fallback_link",
+      method: "none",
       error: adminPermissionDenied
-        ? "Direct Meta WhatsApp API requires server IAM permissions to read the private token vault in preview. Use the 1-click WhatsApp link below or Staff Override code."
-        : "Meta WhatsApp credentials not configured. Please connect Phone ID and Token in Settings -> Integrations, or use the direct WhatsApp link below.",
-      waLink,
-      otp: otpCode
+        ? "Direct Meta WhatsApp API requires server IAM permissions."
+        : "Meta WhatsApp credentials not configured. Please connect Phone ID and Token in Settings -> Integrations.",
+      waLink: "",
+      otp: "", // NEVER return plaintext OTP
+      challengeId,
     };
   }
 
-  // Attempt 1: Try sending via template if welcomeTemplateName is set
+  // 4. Dispatch via Meta WhatsApp Cloud API (Template or Text)
   const templateName = waConfig.welcomeTemplateName || "welcome_member";
   const lang = waConfig.welcomeLanguageCode || "en_IN";
   const templateComponents = [{
     type: "body",
     parameters: [
       { type: "text", text: customerName || "Customer" },
-      { type: "text", text: `SECURITY CODE: ${otpCode}` },
-      { type: "text", text: "Identity Verification Protocol" }
-    ]
+      { type: "text", text: `SECURITY CODE: ${authoritativeOtp}` },
+      { type: "text", text: "Identity Verification Protocol" },
+    ],
   }];
 
   const templateRes = await sendWhatsAppTemplate(
@@ -739,14 +794,16 @@ export async function sendMemberVerificationOtpAction(
     return {
       success: true,
       method: "meta_template",
-      waLink,
-      otp: otpCode
+      waLink: "",
+      otp: "", // NEVER expose plaintext OTP in response
+      challengeId,
     };
   }
 
-  // Attempt 2: If template rejected (e.g. template not found, param mismatch), try freeform text message
+  // Fallback: Freeform transactional text message if template failed
   console.warn("WhatsApp template attempt failed, trying text fallback:", templateRes.error);
   try {
+    const messageText = `Namaste ${customerName || "Customer"}! Your Biztrix verification code for membership card issuance is: *${authoritativeOtp}*. (Valid for 5 minutes. Please share this code with counter staff to activate your card).`;
     const textRes = await sendWhatsAppText(
       businessId,
       { phoneId },
@@ -757,8 +814,9 @@ export async function sendMemberVerificationOtpAction(
       return {
         success: true,
         method: "meta_text",
-        waLink,
-        otp: otpCode
+        waLink: "",
+        otp: "",
+        challengeId,
       };
     }
   } catch (textErr: any) {
@@ -767,11 +825,338 @@ export async function sendMemberVerificationOtpAction(
 
   return {
     success: false,
-    error: templateRes.error || "Meta Cloud API rejected message transmission. Use the 1-click WhatsApp link below or Staff Override code.",
-    waLink,
-    otp: otpCode
+    error: templateRes.error || "Meta Cloud API rejected message transmission.",
+    waLink: "",
+    otp: "",
+    challengeId,
   };
 }
+
+/**
+ * Hardened Server Action: Verify an authoritative in-store membership OTP code.
+ * Enforces merchant authentication, RBAC permission, attempt caps, expiry, and replay prevention.
+ */
+export async function verifyMemberVerificationOtpAction(params: {
+  businessId: string;
+  customerPhone: string;
+  otp: string;
+  idToken: string;
+  challengeId?: string;
+}): Promise<{
+  success: boolean;
+  verified: boolean;
+  error?: string;
+  remainingAttempts?: number;
+}> {
+  const { businessId, customerPhone, otp, idToken, challengeId } = params;
+
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return {
+      success: false,
+      verified: false,
+      error: "UNAUTHORIZED: Merchant authentication token required.",
+    };
+  }
+
+  if (!businessId || typeof businessId !== "string" || !businessId.trim()) {
+    return {
+      success: false,
+      verified: false,
+      error: "Business ID is required.",
+    };
+  }
+
+  const authRes = await authenticateMerchantServer({
+    idToken,
+    requestedBusinessId: businessId,
+    allowedRoles: ["owner", "admin", "manager", "staff"],
+  });
+
+  if (!authRes.authorized) {
+    return {
+      success: false,
+      verified: false,
+      error: `UNAUTHORIZED: ${authRes.error || "Access denied."}`,
+    };
+  }
+
+  return await verifyAuthoritativeOtpChallenge({
+    businessId,
+    phone: customerPhone,
+    otp,
+    purpose: "membership_issuance",
+    challengeId,
+  });
+}
+
+export interface IssueMembershipCardParams {
+  businessId: string;
+  customerId: string;
+  idToken: string;
+  challengeId?: string;
+  manualRegistrationReason?: string;
+  formData: {
+    type?: string;
+    tier?: string;
+    walletBalance?: string | number;
+    rewardPoints?: string | number;
+    expiryDate?: string;
+    manualCardNumber?: string;
+    paymentMode?: string;
+    paidAmount?: string | number;
+    isGift?: boolean;
+    isDiscount?: boolean;
+    onboardingNote?: string;
+    referenceId?: string;
+    onboardedBy?: string;
+    [key: string]: any;
+  };
+}
+
+export interface IssueMembershipCardResult {
+  success: boolean;
+  memberId?: string;
+  cardNumber?: string;
+  error?: string;
+}
+
+/**
+ * Server Action: Authoritatively issues a new loyalty membership card.
+ * 
+ * SECURITY INVARIANTS:
+ * 1. Enforces mandatory merchant authentication via Firebase ID Token & server-side RBAC.
+ * 2. Requires a verified, non-expired, single-use OTP challenge (Path A), or
+ *    explicit manager/owner manual registration with audited reason (Path B).
+ * 3. Binds challenge cryptographically to businessId, customer phone, and 'membership_issuance' purpose.
+ * 4. Atomically consumes challenge and writes membership record in a single Firestore transaction
+ *    to prevent race conditions, duplicate issuance, or challenge replay.
+ * 5. Rejects client-supplied `isVerified` flags; authority originates strictly on the server.
+ */
+export async function issueMembershipCardAction(
+  params: IssueMembershipCardParams
+): Promise<IssueMembershipCardResult> {
+  const { businessId, customerId, idToken, challengeId, manualRegistrationReason, formData } = params;
+
+  // 1. Merchant Authentication & RBAC Check
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
+    return {
+      success: false,
+      error: "UNAUTHORIZED: Merchant authentication token (idToken) is mandatory.",
+    };
+  }
+
+  if (!businessId || typeof businessId !== "string" || !businessId.trim()) {
+    return {
+      success: false,
+      error: "Business ID is required.",
+    };
+  }
+
+  if (!customerId || typeof customerId !== "string" || !customerId.trim()) {
+    return {
+      success: false,
+      error: "Customer ID is required.",
+    };
+  }
+
+  const authRes = await authenticateMerchantServer({
+    idToken,
+    requestedBusinessId: businessId,
+    allowedRoles: ["owner", "admin", "manager", "staff"],
+  });
+
+  if (!authRes.authorized) {
+    return {
+      success: false,
+      error: `UNAUTHORIZED: ${authRes.error || "Access denied."}`,
+    };
+  }
+
+  const isManualOverride = Boolean(manualRegistrationReason && manualRegistrationReason.trim().length >= 10);
+  const isManagerOrAdmin = ["owner", "admin", "manager"].includes((authRes.role || "").toLowerCase());
+
+  if (isManualOverride && !isManagerOrAdmin) {
+    return {
+      success: false,
+      error: "UNAUTHORIZED: Only Workspace Admins or Managers may perform manual registration overrides.",
+    };
+  }
+
+  if (!challengeId && !isManualOverride) {
+    return {
+      success: false,
+      error: "VERIFICATION_REQUIRED: Customer mobile OTP verification is required before issuing a membership card.",
+    };
+  }
+
+  const memberId = `mem_${customerId}`;
+  const now = Date.now();
+  const nowDateIso = new Date().toISOString();
+
+  try {
+    const { db, admin } = initializeAdmin();
+    const bizRef = db.collection("businesses").doc(businessId);
+    const customerRef = bizRef.collection("customers").doc(customerId);
+    const memberRef = bizRef.collection("memberships").doc(memberId);
+    const challengeRef = challengeId ? bizRef.collection("otp_challenges").doc(challengeId) : null;
+
+    return await db.runTransaction(async (transaction) => {
+      // 1. Fetch customer record
+      const custSnap = await transaction.get(customerRef);
+      if (!custSnap.exists) {
+        throw new Error("Customer profile not found in workspace.");
+      }
+      const custData = custSnap.data() || {};
+      const customerPhone = custData.phone || "";
+      const customerName = custData.name || "Member";
+      const cleanPhone = normalizePhoneNumber(customerPhone);
+
+      if (!cleanPhone || cleanPhone.length < 10) {
+        throw new Error("Customer record lacks a valid 10-digit mobile phone number.");
+      }
+
+      // 2. Handle OTP challenge consumption if OTP path
+      let verificationMethod = "unverified";
+      let verifiedAt: string | null = null;
+      let isVerifiedServer = false;
+
+      if (challengeRef && challengeId) {
+        const challengeSnap = await transaction.get(challengeRef);
+        if (!challengeSnap.exists) {
+          throw new Error("Verification challenge record not found.");
+        }
+
+        const challengeData = challengeSnap.data() || {};
+
+        // Verify phone and purpose binding
+        const expectedPhoneHash = hashRateLimitKey("phone", cleanPhone);
+        if (challengeData.phoneHash !== expectedPhoneHash) {
+          throw new Error("Challenge phone number mismatch. Security verification failed.");
+        }
+        if (challengeData.purpose !== "membership_issuance") {
+          throw new Error("Challenge purpose mismatch.");
+        }
+
+        // Verify status
+        if (challengeData.status !== "verified") {
+          if (challengeData.status === "consumed" || challengeData.consumed === true) {
+            throw new Error("This verification code has already been consumed for membership issuance.");
+          }
+          throw new Error("Verification code has not been verified.");
+        }
+
+        if (challengeData.consumed === true) {
+          throw new Error("This verification code has already been consumed for membership issuance.");
+        }
+
+        // Check verification window (10 minutes)
+        const challengeVerifiedAt = Number(challengeData.verifiedAt) || Number(challengeData.createdAt) || 0;
+        if (now - challengeVerifiedAt > 10 * 60 * 1000) {
+          transaction.update(challengeRef, { status: "expired", invalidated: true, updatedAt: now });
+          throw new Error("Verification challenge has expired (10-minute issuance window exceeded). Please verify again.");
+        }
+
+        // Atomically mark challenge consumed
+        transaction.update(challengeRef, {
+          status: "consumed",
+          consumed: true,
+          consumedAt: now,
+          membershipId: memberId,
+          updatedAt: now,
+        });
+
+        verificationMethod = "otp_whatsapp_challenge";
+        verifiedAt = new Date(challengeVerifiedAt).toISOString();
+        isVerifiedServer = true;
+      } else if (isManualOverride) {
+        verificationMethod = "manual_admin_attestation";
+        verifiedAt = nowDateIso;
+        isVerifiedServer = false; // Never mark client as OTP verified on manual override
+      }
+
+      // 3. Determine Card Number
+      let finalCardNumber = (formData.manualCardNumber || "").trim().toUpperCase();
+      if (!finalCardNumber) {
+        const configSnap = await transaction.get(bizRef);
+        const bizData = configSnap.data() || {};
+        const prefix = bizData.cardConfig?.prefix || "BIZ";
+        const tier = (formData.tier || "GOLD").toUpperCase();
+        const randSeq = Math.floor(1000 + Math.random() * 9000);
+        finalCardNumber = `${prefix}-${tier}-${new Date().getFullYear()}-${randSeq}`;
+      }
+
+      const isGift = Boolean(formData.isGift);
+      const isDisc = Boolean(formData.isDiscount);
+      const regType = isGift ? "Gifted" : isDisc ? "Discounted" : isManualOverride ? "Manual_Attested" : "In_Store_OTP";
+      const finalPaidAmount = isGift ? 0 : (parseFloat(String(formData.paidAmount || 0)) || 0);
+
+      // 4. Construct Member Document
+      const memberPayload = {
+        ...formData,
+        id: memberId,
+        businessId,
+        customerId,
+        customerName,
+        customerPhone: cleanPhone,
+        status: "active",
+        registrationType: regType,
+        isGift,
+        isDiscount: isDisc,
+        startDate: nowDateIso,
+        walletBalance: parseFloat(String(formData.walletBalance || 0)) || 0,
+        rewardPoints: parseInt(String(formData.rewardPoints || 0), 10) || 0,
+        paidAmount: finalPaidAmount,
+        cardNumber: finalCardNumber,
+        cardIssuedAt: nowDateIso,
+        // Server authoritative flags
+        isVerified: isVerifiedServer,
+        verificationMethod,
+        verifiedAt,
+        challengeId: challengeId || null,
+        issuedByUid: authRes.uid,
+        issuedByRole: authRes.role,
+        ...(isManualOverride
+          ? {
+              manualAuditReason: manualRegistrationReason!.trim(),
+              manualAttestedByUid: authRes.uid,
+              manualAttestedAt: nowDateIso,
+            }
+          : {}),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+
+      // Set member document
+      transaction.set(memberRef, memberPayload, { merge: true });
+
+      // Update customer record
+      const custUpdate: Record<string, any> = {
+        loyaltyTier: formData.tier || "Gold",
+        membershipId: memberId,
+        membershipCardNumber: finalCardNumber,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (isGift) {
+        custUpdate.creditBalance = 0;
+        custUpdate.lastSettlementNote = "Complimentary Gift Membership Issued (₹0 Udhaar)";
+      }
+      transaction.update(customerRef, custUpdate);
+
+      return {
+        success: true,
+        memberId,
+        cardNumber: finalCardNumber,
+      };
+    });
+  } catch (err: any) {
+    console.error("issueMembershipCardAction error:", err?.message || err);
+    return {
+      success: false,
+      error: err?.message || "Failed to authoritatively issue membership card.",
+    };
+  }
+}
+
 
 /**
  * Platform Master: Verify Meta Cloud API credentials (Phone Number ID + WABA ID + Token)

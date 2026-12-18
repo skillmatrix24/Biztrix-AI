@@ -2,7 +2,11 @@
 
 import crypto from "crypto";
 import { initializeAdmin } from "@/firebase/admin";
-import { COMPLIANCE_CONSTANTS } from "@/lib/compliance-constants";
+import {
+  COMPLIANCE_CONSTANTS,
+  type ConsentVerificationLevel,
+  isAffirmativeWhatsAppOptInText,
+} from "@/lib/compliance-constants";
 
 export type ConsentEvidenceType = "inbound_optin_msg_id" | "otp_verification_ref" | "paper_form_ref";
 
@@ -24,6 +28,8 @@ export interface WhatsAppConsentInput {
   textVersion?: string;
   evidenceType?: ConsentEvidenceType;
   evidenceRef?: string;
+  manualAttestationConfirmed?: boolean;
+  manualAttestationStatement?: string;
 }
 
 export interface ConsentAuditRecord {
@@ -41,7 +47,48 @@ export interface ConsentAuditRecord {
   actorRole?: string;
   evidenceType?: ConsentEvidenceType;
   evidenceRef?: string;
+  verificationLevel?: ConsentVerificationLevel;
+  digitallyVerified?: boolean;
+  manualAttestationConfirmed?: boolean;
+  manualAttestationStatement?: string;
+  verifiedInboundDocId?: string;
+  verifiedBusinessPhoneNumberId?: string;
+  verifiedInboundReceivedAt?: string;
   createdAt: string;
+}
+
+export interface AuthenticatedInboundMessageInput {
+  businessId: string;
+  businessPhoneNumberId: string;
+  wamId: string;
+  fromPhone: string;
+  text: string;
+  messageType?: string;
+  webhookSignatureVerified: boolean;
+}
+
+export interface AuthenticatedInboundMessageRecord {
+  id: string;
+  wamId: string;
+  businessId: string;
+  businessPhoneNumberId: string;
+  fromPhone: string;
+  fromLast10: string;
+  text: string;
+  messageType: string;
+  webhookSignatureVerified: true;
+  isOptInAffirmative: boolean;
+  isOptOutKeyword: boolean;
+  receivedAt: string;
+}
+
+/**
+ * Deterministic, privacy-preserving Firestore document ID for an inbound WhatsApp message.
+ * Hashing prevents leaking phone numbers embedded in Meta wamid strings and avoids '/' path issues.
+ */
+function buildInboundMessageDocId(wamId: string): string {
+  const digest = crypto.createHash("sha256").update(wamId.trim(), "utf8").digest("hex").slice(0, 32);
+  return `inmsg_${digest}`;
 }
 
 /**
@@ -103,6 +150,81 @@ async function verifyTenantAccess(db: any, uid: string, isPlatformOwner: boolean
   }
 
   return { isAllowed: false, role: "none" };
+}
+
+/**
+ * Server-only helper invoked by the Meta-HMAC-authenticated WhatsApp Webhook
+ * to persist an authoritative, tenant-scoped inbound message record.
+ * Client writes to `whatsappInboundMessages` are blocked by Firestore security rules.
+ */
+export async function recordAuthenticatedInboundWhatsAppMessage(
+  input: AuthenticatedInboundMessageInput
+): Promise<{
+  success: boolean;
+  code?: string;
+  error?: string;
+  docId?: string;
+  isOptInAffirmative?: boolean;
+}> {
+  // Fail closed: never persist unverified webhook messages
+  if (input?.webhookSignatureVerified !== true) {
+    return {
+      success: false,
+      code: "WEBHOOK_SIGNATURE_NOT_VERIFIED",
+      error: "Inbound message cannot be persisted without verified Meta POST HMAC signature.",
+    };
+  }
+
+  const businessId = String(input.businessId || "").trim();
+  const businessPhoneNumberId = String(input.businessPhoneNumberId || "").trim();
+  const wamId = String(input.wamId || "").trim();
+  const cleanPhone = String(input.fromPhone || "").replace(/\D/g, "");
+  const fromLast10 = cleanPhone.slice(-10);
+
+  if (!businessId || !businessPhoneNumberId || !wamId || !fromLast10) {
+    return {
+      success: false,
+      code: "INVALID_INBOUND_MESSAGE_DATA",
+      error: "Missing required tenant, WhatsApp phone_number_id, message ID, or sender phone.",
+    };
+  }
+
+  const cleanText = String(input.text || "").trim();
+  const normalizedUpper = cleanText.toUpperCase().trim();
+  const isOptOutKeyword = (COMPLIANCE_CONSTANTS.OPT_OUT_KEYWORDS as readonly string[]).includes(normalizedUpper);
+  const isOptInAffirmative = !isOptOutKeyword && isAffirmativeWhatsAppOptInText(cleanText);
+
+  const { db } = initializeAdmin();
+  const docId = buildInboundMessageDocId(wamId);
+  const serverNow = new Date().toISOString();
+
+  const record: AuthenticatedInboundMessageRecord = {
+    id: docId,
+    wamId,
+    businessId,
+    businessPhoneNumberId,
+    fromPhone: cleanPhone,
+    fromLast10,
+    text: cleanText.slice(0, 500),
+    messageType: String(input.messageType || "text").trim() || "text",
+    webhookSignatureVerified: true,
+    isOptInAffirmative,
+    isOptOutKeyword,
+    receivedAt: serverNow,
+  };
+
+  await db
+    .collection("businesses")
+    .doc(businessId)
+    .collection("whatsappInboundMessages")
+    .doc(docId)
+    .set(record, { merge: false });
+
+  return {
+    success: true,
+    docId,
+    isOptInAffirmative,
+  };
 }
 
 /**
@@ -217,14 +339,21 @@ export async function recordTermsAcceptanceAction(input: TermsAcceptanceInput) {
 /**
  * Record or update Customer WhatsApp Marketing Consent (Tenant-scoped)
  *
- * Strict Compliance:
- * 1. A staff toggle alone CANNOT grant marketing consent under DPDP Act / TRAI rules.
- *    Affirmative opt-in requires verifiable evidence:
- *    - 'inbound_optin_msg_id' (inbound customer WhatsApp message)
- *    - 'otp_verification_ref' (OTP confirmation transaction)
- *    - 'paper_form_ref' (physical/signed customer form)
- * 2. Consent withdrawal (opt-out) requires NO evidence and must always succeed frictionlessly.
- * 3. Audit IDs must be privacy-preserving (cr_${uuid}) without leaking customer phone numbers.
+ * Step 3B.3.3 Authoritative Evidence Verification:
+ * 1. A staff toggle or arbitrary reference string alone CANNOT grant marketing consent.
+ * 2. Supported opt-in evidence sources:
+ *    - 'inbound_optin_msg_id': Independently verified against authoritative, tenant-scoped,
+ *      Meta-HMAC-authenticated inbound WhatsApp messages matching business account, customer phone,
+ *      and explicit affirmative opt-in text.
+ *    - 'paper_form_ref': Classified strictly as MANUALLY ATTESTED physical consent (not digitally
+ *      verified). Requires an authorized tenant actor, non-sensitive slip reference, and explicit
+ *      attestation declaration (`manualAttestationConfirmed === true`).
+ * 3. Rejected opt-in evidence sources:
+ *    - 'otp_verification_ref': Rejected (`OTP_VERIFICATION_NOT_SUPPORTED`) because no authoritative
+ *      server-verified OTP consent mechanism exists. Client-supplied OTP claims are never accepted.
+ *    - Any unrecognized evidence type: Rejected (`INVALID_EVIDENCE_TYPE`).
+ * 4. Consent withdrawal (opt-out) requires NO evidence and always succeeds frictionlessly.
+ * 5. Audit IDs are privacy-preserving (cr_${uuid}) without customer phone numbers or user IDs.
  */
 export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInput) {
   try {
@@ -242,7 +371,7 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
 
     const cleanPhone = String(input.phone || "").replace(/\D/g, "");
     const last10 = cleanPhone.slice(-10);
-    if (!last10) {
+    if (!last10 || last10.length < 10) {
       return { success: false, error: "Valid 10-digit phone number is required.", code: "INVALID_PHONE" };
     }
 
@@ -252,38 +381,178 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
     const actionType = isOptIn ? "granted" : "withdrawn";
     const textVersion = input.textVersion || COMPLIANCE_CONSTANTS.TERMS_VERSION;
 
-    // Strict Evidence Verification for Affirmative Opt-In
+    let verificationLevel: ConsentVerificationLevel = COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE;
+    let digitallyVerified = false;
+    let resolvedSource = input.source || "staff_opt_out";
+    let refClean = "";
+    let verifiedInboundMeta: {
+      docId: string;
+      businessPhoneNumberId: string;
+      receivedAt: string;
+    } | null = null;
+    let attestationStatement: string | undefined = undefined;
+
+    // Authoritative Server-Side Evidence Verification for Affirmative Opt-In
     if (isOptIn) {
       if (!input.evidenceType || !input.evidenceRef) {
         return {
           success: false,
-          error: "Affirmative marketing consent requires verified evidence (inbound message ID, OTP verification ref, or paper form ref). Uncorroborated staff toggles cannot grant consent under statutory compliance rules.",
+          error:
+            "Affirmative marketing consent requires verifiable evidence (an HMAC-verified inbound WhatsApp opt-in message ID or a manually attested physical consent form). Uncorroborated staff toggles cannot grant consent.",
           code: "CONSENT_EVIDENCE_REQUIRED",
         };
       }
 
-      const supportedTypes: ConsentEvidenceType[] = [
-        "inbound_optin_msg_id",
-        "otp_verification_ref",
-        "paper_form_ref",
-      ];
-
-      if (!supportedTypes.includes(input.evidenceType)) {
+      // Rule 2B: Reject otp_verification_ref — no authoritative server-verified OTP consent mechanism exists
+      if (input.evidenceType === "otp_verification_ref") {
         return {
           success: false,
-          error: `Unsupported consent evidence type: ${input.evidenceType}. Supported types: inbound_optin_msg_id, otp_verification_ref, paper_form_ref.`,
+          error:
+            "OTP-based marketing consent verification is not supported because no authoritative server-verified OTP mechanism exists for marketing opt-in. Client-supplied OTP claims are rejected.",
+          code: "OTP_VERIFICATION_NOT_SUPPORTED",
+        };
+      }
+
+      if (input.evidenceType !== "inbound_optin_msg_id" && input.evidenceType !== "paper_form_ref") {
+        return {
+          success: false,
+          error: `Unsupported consent evidence type: ${String(input.evidenceType)}. Supported types: inbound_optin_msg_id (server-verified), paper_form_ref (manually attested).`,
           code: "INVALID_EVIDENCE_TYPE",
         };
       }
 
-      const refClean = String(input.evidenceRef || "").trim();
-      if (refClean.length < 4) {
-        return {
-          success: false,
-          error: `Invalid evidence reference format for ${input.evidenceType}. Reference must be at least 4 characters.`,
-          code: "INVALID_EVIDENCE_REF",
+      refClean = String(input.evidenceRef || "").trim();
+
+      if (input.evidenceType === "inbound_optin_msg_id") {
+        // Rule 2A: Real server-side verification against authoritative tenant-scoped inbound messages
+        if (refClean.length < 4 || refClean.length > 256 || /\s/.test(refClean)) {
+          return {
+            success: false,
+            error: "Invalid inbound WhatsApp message ID format.",
+            code: "INVALID_EVIDENCE_REF",
+          };
+        }
+
+        const inboundColl = db
+          .collection("businesses")
+          .doc(input.businessId)
+          .collection("whatsappInboundMessages");
+
+        const expectedDocId = buildInboundMessageDocId(refClean);
+        let msgDocSnap = await inboundColl.doc(expectedDocId).get();
+        let msgRecord: any = msgDocSnap.exists ? msgDocSnap.data() : null;
+        let matchedDocId: string = expectedDocId;
+
+        if (!msgRecord) {
+          const querySnap = await inboundColl.where("wamId", "==", refClean).limit(1).get();
+          if (!querySnap.empty) {
+            matchedDocId = querySnap.docs[0].id;
+            msgRecord = querySnap.docs[0].data();
+          }
+        }
+
+        // 1. Verify referenced message exists in this tenant's authoritative inbound records
+        if (!msgRecord || msgRecord.businessId !== input.businessId || msgRecord.wamId !== refClean) {
+          return {
+            success: false,
+            error:
+              "Referenced inbound WhatsApp message ID was not found in this business's authenticated inbound message records.",
+            code: "INBOUND_MSG_NOT_FOUND",
+          };
+        }
+
+        // 2. Verify inbound webhook was authenticated using valid Meta POST HMAC
+        if (msgRecord.webhookSignatureVerified !== true) {
+          return {
+            success: false,
+            error:
+              "Referenced inbound message was not authenticated via valid Meta POST HMAC signature.",
+            code: "INBOUND_MSG_UNAUTHENTICATED",
+          };
+        }
+
+        // 3. Verify message belongs to this business's configured WhatsApp Business Account phone_number_id
+        const bizSnap = await db.collection("businesses").doc(input.businessId).get();
+        const configuredPhoneId = String(bizSnap.exists ? bizSnap.data()?.whatsappApiConfig?.phoneId || "" : "").trim();
+        const msgPhoneId = String(msgRecord.businessPhoneNumberId || "").trim();
+
+        if (!configuredPhoneId || !msgPhoneId || msgPhoneId !== configuredPhoneId) {
+          return {
+            success: false,
+            error:
+              "Referenced inbound message does not match this business's configured WhatsApp phone number ID.",
+            code: "INBOUND_MSG_ACCOUNT_MISMATCH",
+          };
+        }
+
+        // 4. Verify message sender matches the customer's WhatsApp number
+        const msgSenderLast10 = String(msgRecord.fromLast10 || msgRecord.fromPhone || "")
+          .replace(/\D/g, "")
+          .slice(-10);
+        if (!msgSenderLast10 || msgSenderLast10 !== last10) {
+          return {
+            success: false,
+            error:
+              "Referenced inbound message sender phone number does not match the customer's WhatsApp number.",
+            code: "INBOUND_MSG_SENDER_MISMATCH",
+          };
+        }
+
+        // 5. Verify message contains an explicit affirmative opt-in action (and is not STOP/unrelated)
+        const isAffirmative =
+          msgRecord.isOptInAffirmative === true &&
+          msgRecord.isOptOutKeyword !== true &&
+          isAffirmativeWhatsAppOptInText(msgRecord.text);
+
+        if (!isAffirmative) {
+          return {
+            success: false,
+            error:
+              "Referenced inbound WhatsApp message does not contain an explicit affirmative opt-in action.",
+            code: "INBOUND_MSG_NOT_AFFIRMATIVE",
+          };
+        }
+
+        verificationLevel = COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.VERIFIED_INBOUND;
+        digitallyVerified = true;
+        resolvedSource = "whatsapp_inbound_verified";
+        verifiedInboundMeta = {
+          docId: matchedDocId,
+          businessPhoneNumberId: msgPhoneId,
+          receivedAt: String(msgRecord.receivedAt || serverNow),
         };
+      } else if (input.evidenceType === "paper_form_ref") {
+        // Rule 2C: Physical paper forms cannot be digitally verified; classify strictly as manually attested
+        if (refClean.length < 4 || refClean.length > 64 || !/^[A-Za-z0-9._\-\/ ]+$/.test(refClean)) {
+          return {
+            success: false,
+            error:
+              "Invalid physical paper form reference format. Must be 4 to 64 non-sensitive characters (letters, digits, '.', '_', '-', '/').",
+            code: "INVALID_EVIDENCE_REF",
+          };
+        }
+
+        if (input.manualAttestationConfirmed !== true) {
+          return {
+            success: false,
+            error:
+              "Physical paper form consent requires an explicit actor attestation declaration confirming genuine signed customer permission was obtained. Paper references are never treated as digitally verified.",
+            code: "MANUAL_ATTESTATION_REQUIRED",
+          };
+        }
+
+        verificationLevel = COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.MANUALLY_ATTESTED;
+        digitallyVerified = false;
+        resolvedSource = "paper_form_manual_attestation";
+        attestationStatement = String(
+          input.manualAttestationStatement?.trim() || COMPLIANCE_CONSTANTS.MANUAL_PAPER_ATTESTATION_STATEMENT
+        ).slice(0, 300);
       }
+    } else {
+      // Opt-out / consent withdrawal: frictionless, requires no evidence
+      verificationLevel = COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE;
+      digitallyVerified = false;
+      resolvedSource = input.source || "staff_opt_out";
     }
 
     const customerDocId = input.customerId || `c_${last10}`;
@@ -292,15 +561,27 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
     const consentCustomerPayload: Record<string, any> = {
       whatsappOptIn: isOptIn,
       whatsappConsentStatus: consentStatus,
+      whatsappConsentVerificationLevel: verificationLevel,
+      whatsappConsentDigitallyVerified: digitallyVerified,
       whatsappConsentTimestamp: serverNow,
-      whatsappConsentSource: input.source || (isOptIn ? "verified_evidence" : "staff_opt_out"),
+      whatsappConsentSource: resolvedSource,
       whatsappConsentTextVersion: textVersion,
       updatedAt: serverNow,
     };
 
     if (isOptIn) {
       consentCustomerPayload.whatsappConsentEvidenceType = input.evidenceType;
-      consentCustomerPayload.whatsappConsentEvidenceRef = input.evidenceRef?.trim();
+      consentCustomerPayload.whatsappConsentEvidenceRef = refClean;
+      if (verificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.MANUALLY_ATTESTED) {
+        consentCustomerPayload.whatsappConsentAttestedByUid = caller.uid;
+        consentCustomerPayload.whatsappConsentAttestedByEmail = caller.email;
+        consentCustomerPayload.whatsappConsentAttestedByRole = access.role;
+        consentCustomerPayload.whatsappConsentAttestationStatement = attestationStatement;
+      }
+      if (verifiedInboundMeta) {
+        consentCustomerPayload.whatsappConsentVerifiedInboundDocId = verifiedInboundMeta.docId;
+        consentCustomerPayload.whatsappConsentVerifiedPhoneNumberId = verifiedInboundMeta.businessPhoneNumberId;
+      }
     }
 
     // Update customer doc
@@ -329,15 +610,30 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
       actionType,
       status: consentStatus,
       policyVersion: textVersion,
-      source: input.source || (isOptIn ? "verified_evidence" : "staff_opt_out"),
+      source: resolvedSource,
       actorId: caller.uid,
       actorEmail: caller.email,
       actorRole: access.role,
+      verificationLevel,
+      digitallyVerified,
       createdAt: serverNow,
       ...(isOptIn
         ? {
             evidenceType: input.evidenceType,
-            evidenceRef: input.evidenceRef?.trim(),
+            evidenceRef: refClean,
+            ...(verificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.MANUALLY_ATTESTED
+              ? {
+                  manualAttestationConfirmed: true,
+                  manualAttestationStatement: attestationStatement,
+                }
+              : {}),
+            ...(verifiedInboundMeta
+              ? {
+                  verifiedInboundDocId: verifiedInboundMeta.docId,
+                  verifiedBusinessPhoneNumberId: verifiedInboundMeta.businessPhoneNumberId,
+                  verifiedInboundReceivedAt: verifiedInboundMeta.receivedAt,
+                }
+              : {}),
           }
         : {}),
     };
@@ -356,10 +652,13 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
         phone: last10,
         whatsappOptIn: isOptIn,
         whatsappConsentStatus: consentStatus,
+        verificationLevel,
+        digitallyVerified,
+        source: resolvedSource,
         recordedAt: serverNow,
         auditId: auditRecord.id,
         evidenceType: isOptIn ? input.evidenceType : undefined,
-        evidenceRef: isOptIn ? input.evidenceRef?.trim() : undefined,
+        evidenceRef: isOptIn ? refClean : undefined,
       },
     };
   } catch (error: any) {
@@ -393,29 +692,25 @@ export async function recordInboundWhatsAppStop(businessId: string, fromPhone: s
 
   const wasAlreadyOptedOut = custSnap.exists && custSnap.data()?.whatsappOptIn === false;
 
-  await custRef.set(
-    {
-      whatsappOptIn: false,
-      whatsappConsentStatus: "opted_out",
-      whatsappConsentTimestamp: serverNow,
-      whatsappConsentSource: "whatsapp_inbound_stop",
-      whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-      updatedAt: serverNow,
-    },
-    { merge: true }
-  );
+  const optOutFields = {
+    whatsappOptIn: false,
+    whatsappConsentStatus: "opted_out",
+    whatsappConsentVerificationLevel: COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE,
+    whatsappConsentDigitallyVerified: false,
+    whatsappConsentTimestamp: serverNow,
+    whatsappConsentSource: "whatsapp_inbound_stop",
+    whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+    updatedAt: serverNow,
+  };
+
+  await custRef.set(optOutFields, { merge: true });
 
   // 2. Update globalContacts
   const contactRef = db.collection("businesses").doc(businessId).collection("globalContacts").doc(last10);
   await contactRef.set(
     {
       phone: last10,
-      whatsappOptIn: false,
-      whatsappConsentStatus: "opted_out",
-      whatsappConsentTimestamp: serverNow,
-      whatsappConsentSource: "whatsapp_inbound_stop",
-      whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-      updatedAt: serverNow,
+      ...optOutFields,
     },
     { merge: true }
   );
@@ -436,6 +731,8 @@ export async function recordInboundWhatsAppStop(businessId: string, fromPhone: s
     source: "whatsapp_inbound_stop",
     actorId: "customer_inbound_webhook",
     actorRole: "customer",
+    verificationLevel: COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE,
+    digitallyVerified: false,
     createdAt: serverNow,
   };
 

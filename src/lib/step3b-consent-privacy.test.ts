@@ -4,11 +4,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { initializeAdmin } from '@/firebase/admin';
-import { COMPLIANCE_CONSTANTS, TRUSTED_TRANSACTIONAL_REGISTRY } from '@/lib/compliance-constants';
+import {
+  COMPLIANCE_CONSTANTS,
+  TRUSTED_TRANSACTIONAL_REGISTRY,
+  isAffirmativeWhatsAppOptInText,
+} from '@/lib/compliance-constants';
 import {
   recordTermsAcceptanceAction,
   recordWhatsAppConsentEventAction,
   recordInboundWhatsAppStop,
+  recordAuthenticatedInboundWhatsAppMessage,
   getConsentAuditHistoryAction,
 } from '@/app/actions/consent-actions';
 import {
@@ -16,7 +21,11 @@ import {
   sendWhatsAppTemplate,
   resolveTemplateClassification,
 } from '@/app/actions/whatsapp-actions';
-import { verifyMetaSignature, GET as whatsAppGetHandler } from '@/app/api/webhook/whatsapp/route';
+import {
+  verifyMetaSignature,
+  GET as whatsAppGetHandler,
+  POST as whatsAppPostHandler,
+} from '@/app/api/webhook/whatsapp/route';
 
 /**
  * @fileOverview Step 3B.3 Consent & Privacy Workflow Comprehensive Test Suite
@@ -296,7 +305,7 @@ test('[STEP 3B.3 - 5] Marketing consent defaults to false across schemas and for
   assert.ok(billingCode.includes('whatsappOptIn: false'));
 });
 
-test('[STEP 3B.3 - 6] Marketing consent is granted only through affirmative evidence', async () => {
+test('[STEP 3B.3 - 6] Marketing consent is granted only through affirmative evidence (manually attested paper form)', async () => {
   const mockDb = setupMockFirestoreStore();
   const restoreAuth = setupMockAuth({ uid: 'merchant_admin_1', email: 'owner@bizone.com' });
   const bizId = 'biz_consent_grant_test';
@@ -318,6 +327,7 @@ test('[STEP 3B.3 - 6] Marketing consent is granted only through affirmative evid
       textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
       evidenceType: 'paper_form_ref',
       evidenceRef: 'DOC-FORM-2026-001',
+      manualAttestationConfirmed: true,
     });
 
     assert.equal(res.success, true);
@@ -325,6 +335,8 @@ test('[STEP 3B.3 - 6] Marketing consent is granted only through affirmative evid
     assert.equal(res.data?.whatsappConsentStatus, 'opted_in');
     assert.equal(res.data?.evidenceType, 'paper_form_ref');
     assert.equal(res.data?.evidenceRef, 'DOC-FORM-2026-001');
+    assert.equal(res.data?.verificationLevel, 'manually_attested');
+    assert.equal(res.data?.digitallyVerified, false);
 
     const check = await verifyRecipientMarketingConsent(bizId, testPhone);
     assert.equal(check.hasConsent, true);
@@ -334,7 +346,10 @@ test('[STEP 3B.3 - 6] Marketing consent is granted only through affirmative evid
     assert.ok(auditData);
     assert.equal(auditData.actionType, 'granted');
     assert.equal(auditData.status, 'opted_in');
-    assert.equal(auditData.source, 'pos_counter');
+    assert.equal(auditData.source, 'paper_form_manual_attestation');
+    assert.equal(auditData.verificationLevel, 'manually_attested');
+    assert.equal(auditData.digitallyVerified, false);
+    assert.equal(auditData.manualAttestationConfirmed, true);
     assert.equal(auditData.evidenceType, 'paper_form_ref');
     assert.equal(auditData.evidenceRef, 'DOC-FORM-2026-001');
   } finally {
@@ -775,7 +790,7 @@ test('[STEP 3B.3.2 - 26] WhatsApp marketing opt-in requires verifiable affirmati
 
     assert.equal(res.success, false);
     assert.equal(res.code, 'CONSENT_EVIDENCE_REQUIRED');
-    assert.ok(res.error?.includes('requires verified evidence'));
+    assert.ok(res.error?.includes('requires verifiable evidence'));
 
     // Customer doc must not have been opted in
     const custDoc = mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`);
@@ -850,17 +865,35 @@ test('[STEP 3B.3.2 - 28] WhatsApp marketing opt-in rejects invalid evidence refe
   }
 });
 
-test('[STEP 3B.3.2 - 29] WhatsApp marketing opt-in accepted with valid evidence and creates non-PII audit ID (cr_...)', async () => {
+test('[STEP 3B.3.2 - 29] WhatsApp marketing opt-in accepted with verified inbound evidence and creates non-PII audit ID (cr_...)', async () => {
   const mockDb = setupMockFirestoreStore();
   const restoreAuth = setupMockAuth({ uid: 'owner_user_toggle_test', email: 'owner@toggletest.com' });
   const bizId = 'biz_valid_evidence_test';
   const testPhone = '9876500053';
+  const bizPhoneId = '1092837465001';
+  const wamId = 'wamid.HBgMOTg3NjUwMDA1M0FCAValidOptIn001';
 
   try {
     mockDb.set(`businesses/${bizId}`, {
       ownerId: 'owner_user_toggle_test',
       name: 'Valid Evidence Store',
+      whatsappApiConfig: {
+        phoneId: bizPhoneId,
+      },
     });
+
+    // Authoritative HMAC-verified inbound WhatsApp message recorded by webhook
+    const inboundWrite = await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: bizId,
+      businessPhoneNumberId: bizPhoneId,
+      wamId,
+      fromPhone: `91${testPhone}`,
+      text: 'YES',
+      messageType: 'text',
+      webhookSignatureVerified: true,
+    });
+    assert.equal(inboundWrite.success, true);
+    assert.equal(inboundWrite.isOptInAffirmative, true);
 
     const res = await recordWhatsAppConsentEventAction({
       idToken: 'mock_valid_token',
@@ -870,12 +903,14 @@ test('[STEP 3B.3.2 - 29] WhatsApp marketing opt-in accepted with valid evidence 
       optIn: true,
       source: 'pos_counter_verified',
       evidenceType: 'inbound_optin_msg_id',
-      evidenceRef: 'wamid.HBgMOTg3NjUwMDA1M0FCA...',
+      evidenceRef: wamId,
     });
 
     assert.equal(res.success, true);
     assert.equal(res.data?.whatsappOptIn, true);
     assert.equal(res.data?.evidenceType, 'inbound_optin_msg_id');
+    assert.equal(res.data?.verificationLevel, 'verified_inbound');
+    assert.equal(res.data?.digitallyVerified, true);
     assert.ok(res.data?.auditId);
 
     // Verify Non-PII audit ID (must start with cr_ and NOT contain customer phone)
@@ -886,7 +921,10 @@ test('[STEP 3B.3.2 - 29] WhatsApp marketing opt-in accepted with valid evidence 
     const auditRecord = mockDb.get(`businesses/${bizId}/consentRecords/${res.data.auditId}`);
     assert.ok(auditRecord);
     assert.equal(auditRecord.evidenceType, 'inbound_optin_msg_id');
-    assert.equal(auditRecord.evidenceRef, 'wamid.HBgMOTg3NjUwMDA1M0FCA...');
+    assert.equal(auditRecord.evidenceRef, wamId);
+    assert.equal(auditRecord.verificationLevel, 'verified_inbound');
+    assert.equal(auditRecord.digitallyVerified, true);
+    assert.equal(auditRecord.verifiedBusinessPhoneNumberId, bizPhoneId);
     assert.equal(auditRecord.status, 'opted_in');
   } finally {
     restoreAuth();
@@ -962,4 +1000,538 @@ test('[STEP 3B.3.2 - 31] Inbound WhatsApp STOP webhook creates non-PII audit ID 
   } finally {
     mockDb.restore();
   }
+});
+
+// ==============================================================================
+// STEP 3B.3.3 CONSENT EVIDENCE VERIFICATION & FINAL SECURITY REVIEW TESTS
+// ==============================================================================
+
+test('[STEP 3B.3.3 - 32] [UNIT] Affirmative WhatsApp opt-in parser accepts explicit opt-ins and rejects STOP/unrelated text', () => {
+  // Explicit affirmative opt-in replies
+  assert.equal(isAffirmativeWhatsAppOptInText('YES'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('yes!'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('OPT IN'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('opt-in.'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('Subscribe'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('I AGREE'), true);
+  assert.equal(isAffirmativeWhatsAppOptInText('ALLOW MARKETING'), true);
+
+  // Must reject opt-out keywords, negations, and ordinary chat messages
+  assert.equal(isAffirmativeWhatsAppOptInText('STOP'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText('UNSUBSCRIBE'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText('NO'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText('OPT OUT'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText('Hello, what is the price?'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText('Thanks'), false);
+  assert.equal(isAffirmativeWhatsAppOptInText(''), false);
+  assert.equal(isAffirmativeWhatsAppOptInText(null), false);
+});
+
+test('[STEP 3B.3.3 - 33] [MOCKED] inbound_optin_msg_id rejects fabricated/missing message ID and keeps safe default', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'owner_3b33', email: 'owner@3b33.com' });
+  const bizId = 'biz_3b33_missing_msg';
+  const testPhone = '9876501001';
+
+  try {
+    mockDb.set(`businesses/${bizId}`, {
+      ownerId: 'owner_3b33',
+      whatsappApiConfig: { phoneId: 'phone_acct_1001' },
+    });
+    mockDb.set(`businesses/${bizId}/customers/c_${testPhone}`, {
+      phone: testPhone,
+      whatsappOptIn: false,
+      whatsappConsentStatus: 'opted_out',
+    });
+
+    const res = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${testPhone}`,
+      phone: testPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: 'wamid.FABRICATED_NON_EXISTENT_9999',
+    });
+
+    assert.equal(res.success, false);
+    assert.equal(res.code, 'INBOUND_MSG_NOT_FOUND');
+
+    // Safe default preserved
+    const cust = mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`);
+    assert.equal(cust.whatsappOptIn, false);
+    assert.equal(cust.whatsappConsentStatus, 'opted_out');
+
+    // Marketing send blocked
+    const sendRes = await sendWhatsAppTemplate(bizId, { phoneId: 'phone_acct_1001' }, testPhone, 'promo_offer_2026');
+    assert.equal(sendRes.success, false);
+    assert.equal(sendRes.code, 'RECIPIENT_MARKETING_CONSENT_REQUIRED');
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 34] [MOCKED] inbound_optin_msg_id rejects cross-tenant message ID', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'owner_tenant_b', email: 'owner@tenantb.com' });
+  const tenantA = 'biz_tenant_A_3b33';
+  const tenantB = 'biz_tenant_B_3b33';
+  const testPhone = '9876501002';
+  const wamId = 'wamid.TENANT_A_ONLY_MSG_002';
+
+  try {
+    mockDb.set(`businesses/${tenantA}`, { ownerId: 'owner_tenant_a', whatsappApiConfig: { phoneId: 'phone_A' } });
+    mockDb.set(`businesses/${tenantB}`, { ownerId: 'owner_tenant_b', whatsappApiConfig: { phoneId: 'phone_B' } });
+
+    // Authentic inbound message stored ONLY under Tenant A
+    await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: tenantA,
+      businessPhoneNumberId: 'phone_A',
+      wamId,
+      fromPhone: `91${testPhone}`,
+      text: 'YES',
+      webhookSignatureVerified: true,
+    });
+
+    // Tenant B attempts to reuse Tenant A's message ID
+    const res = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: tenantB,
+      customerId: `c_${testPhone}`,
+      phone: testPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: wamId,
+    });
+
+    assert.equal(res.success, false);
+    assert.equal(res.code, 'INBOUND_MSG_NOT_FOUND');
+    assert.equal(mockDb.get(`businesses/${tenantB}/customers/c_${testPhone}`), undefined);
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 35] [MOCKED] inbound_optin_msg_id rejects sender phone mismatch, account mismatch, non-affirmative text, and unauthenticated webhook records', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'owner_3b33_checks', email: 'owner@checks.com' });
+  const bizId = 'biz_3b33_checks';
+  const bizPhoneId = 'phone_acct_main_777';
+  const targetPhone = '9876501003';
+  const otherPhone = '9876509999';
+
+  try {
+    mockDb.set(`businesses/${bizId}`, {
+      ownerId: 'owner_3b33_checks',
+      whatsappApiConfig: { phoneId: bizPhoneId },
+    });
+
+    // 1. Sender mismatch
+    await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: bizId,
+      businessPhoneNumberId: bizPhoneId,
+      wamId: 'wamid.WRONG_SENDER_001',
+      fromPhone: `91${otherPhone}`,
+      text: 'YES',
+      webhookSignatureVerified: true,
+    });
+    const senderRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${targetPhone}`,
+      phone: targetPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: 'wamid.WRONG_SENDER_001',
+    });
+    assert.equal(senderRes.success, false);
+    assert.equal(senderRes.code, 'INBOUND_MSG_SENDER_MISMATCH');
+
+    // 2. Business WhatsApp account (phone_number_id) mismatch
+    await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: bizId,
+      businessPhoneNumberId: 'phone_acct_OTHER_888',
+      wamId: 'wamid.WRONG_ACCOUNT_002',
+      fromPhone: `91${targetPhone}`,
+      text: 'YES',
+      webhookSignatureVerified: true,
+    });
+    const acctRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${targetPhone}`,
+      phone: targetPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: 'wamid.WRONG_ACCOUNT_002',
+    });
+    assert.equal(acctRes.success, false);
+    assert.equal(acctRes.code, 'INBOUND_MSG_ACCOUNT_MISMATCH');
+
+    // 3. Unrelated / non-affirmative message text ("Hi, need my bill")
+    await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: bizId,
+      businessPhoneNumberId: bizPhoneId,
+      wamId: 'wamid.UNRELATED_TEXT_003',
+      fromPhone: `91${targetPhone}`,
+      text: 'Hi, need my bill',
+      webhookSignatureVerified: true,
+    });
+    const textRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${targetPhone}`,
+      phone: targetPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: 'wamid.UNRELATED_TEXT_003',
+    });
+    assert.equal(textRes.success, false);
+    assert.equal(textRes.code, 'INBOUND_MSG_NOT_AFFIRMATIVE');
+
+    // 4. Unauthenticated webhook write rejected at source + unauthenticated stored record rejected at verification
+    const unauthWrite = await recordAuthenticatedInboundWhatsAppMessage({
+      businessId: bizId,
+      businessPhoneNumberId: bizPhoneId,
+      wamId: 'wamid.UNAUTH_WRITE_004',
+      fromPhone: `91${targetPhone}`,
+      text: 'YES',
+      webhookSignatureVerified: false,
+    });
+    assert.equal(unauthWrite.success, false);
+    assert.equal(unauthWrite.code, 'WEBHOOK_SIGNATURE_NOT_VERIFIED');
+
+    // Simulate tampered record with webhookSignatureVerified: false
+    mockDb.set(`businesses/${bizId}/whatsappInboundMessages/tampered_doc`, {
+      id: 'tampered_doc',
+      wamId: 'wamid.TAMPERED_UNAUTH_005',
+      businessId: bizId,
+      businessPhoneNumberId: bizPhoneId,
+      fromPhone: `91${targetPhone}`,
+      fromLast10: targetPhone,
+      text: 'YES',
+      webhookSignatureVerified: false,
+      isOptInAffirmative: true,
+    });
+    const unauthVerifyRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${targetPhone}`,
+      phone: targetPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'inbound_optin_msg_id',
+      evidenceRef: 'wamid.TAMPERED_UNAUTH_005',
+    });
+    assert.equal(unauthVerifyRes.success, false);
+    assert.equal(unauthVerifyRes.code, 'INBOUND_MSG_UNAUTHENTICATED');
+
+    // Customer remains completely unconsented throughout
+    const consentCheck = await verifyRecipientMarketingConsent(bizId, targetPhone);
+    assert.equal(consentCheck.hasConsent, false);
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 36] [MOCKED] otp_verification_ref is rejected because no authoritative server-verified OTP consent mechanism exists', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'owner_3b33_otp', email: 'owner@otp.com' });
+  const bizId = 'biz_3b33_otp';
+  const testPhone = '9876501004';
+
+  try {
+    mockDb.set(`businesses/${bizId}`, { ownerId: 'owner_3b33_otp' });
+    mockDb.set(`businesses/${bizId}/customers/c_${testPhone}`, {
+      phone: testPhone,
+      whatsappOptIn: false,
+      whatsappConsentStatus: 'opted_out',
+    });
+
+    const res = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${testPhone}`,
+      phone: testPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'otp_verification_ref',
+      evidenceRef: 'CLIENT-CLAIMED-OTP-991234',
+    });
+
+    assert.equal(res.success, false);
+    assert.equal(res.code, 'OTP_VERIFICATION_NOT_SUPPORTED');
+
+    const cust = mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`);
+    assert.equal(cust.whatsappOptIn, false);
+    assert.equal(cust.whatsappConsentStatus, 'opted_out');
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 37] [MOCKED] paper_form_ref rejects missing attestation and classifies attested consent as manually_attested (never digitally verified)', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'owner_3b33_paper', email: 'owner@paper.com' });
+  const bizId = 'biz_3b33_paper';
+  const testPhone = '9876501005';
+
+  try {
+    mockDb.set(`businesses/${bizId}`, { ownerId: 'owner_3b33_paper' });
+    mockDb.set(`businesses/${bizId}/customers/c_${testPhone}`, {
+      phone: testPhone,
+      whatsappOptIn: false,
+      whatsappConsentStatus: 'opted_out',
+    });
+    // Seed an existing historical audit record to prove it remains untouched
+    mockDb.set(`businesses/${bizId}/consentRecords/cr_historical_record_001`, {
+      id: 'cr_historical_record_001',
+      actionType: 'withdrawn',
+      status: 'opted_out',
+    });
+
+    // 1. Reference string alone without explicit manual attestation must fail
+    const noAttestRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${testPhone}`,
+      phone: testPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'paper_form_ref',
+      evidenceRef: 'SLIP-2026-088',
+    });
+    assert.equal(noAttestRes.success, false);
+    assert.equal(noAttestRes.code, 'MANUAL_ATTESTATION_REQUIRED');
+    assert.equal(mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`).whatsappOptIn, false);
+
+    // 2. With explicit manual attestation by authorized actor -> succeeds as manually_attested (digitallyVerified: false)
+    const attestRes = await recordWhatsAppConsentEventAction({
+      idToken: 'mock_valid_token',
+      businessId: bizId,
+      customerId: `c_${testPhone}`,
+      phone: testPhone,
+      optIn: true,
+      source: 'pos_counter',
+      evidenceType: 'paper_form_ref',
+      evidenceRef: 'SLIP-2026-088',
+      manualAttestationConfirmed: true,
+    });
+    assert.equal(attestRes.success, true);
+    assert.equal(attestRes.data?.verificationLevel, 'manually_attested');
+    assert.equal(attestRes.data?.digitallyVerified, false);
+    assert.equal(attestRes.data?.source, 'paper_form_manual_attestation');
+
+    const cust = mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`);
+    assert.equal(cust.whatsappOptIn, true);
+    assert.equal(cust.whatsappConsentVerificationLevel, 'manually_attested');
+    assert.equal(cust.whatsappConsentDigitallyVerified, false);
+    assert.equal(cust.whatsappConsentAttestedByUid, 'owner_3b33_paper');
+
+    // Historical audit record untouched
+    const hist = mockDb.get(`businesses/${bizId}/consentRecords/cr_historical_record_001`);
+    assert.deepEqual(hist, {
+      id: 'cr_historical_record_001',
+      actionType: 'withdrawn',
+      status: 'opted_out',
+    });
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 38] [MOCKED + REAL CRYPTO] POST /api/webhook/whatsapp blocks STOP processing before HMAC verification on missing/invalid/tampered signature or missing secret', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const origAppSecret = process.env.WHATSAPP_APP_SECRET;
+  const origVerifyToken = process.env.WHATSAPP_VERIFY_TOKEN;
+  const bizId = 'biz_hmac_stop_gate';
+  const testPhone = '9876501006';
+
+  const stopPayload = JSON.stringify({
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: 'waba_1',
+        changes: [
+          {
+            value: {
+              metadata: { phone_number_id: 'phone_hmac_gate' },
+              messages: [{ id: 'wamid.STOP_TEST_1', from: `91${testPhone}`, text: { body: 'STOP' }, type: 'text' }],
+            },
+          },
+        ],
+      },
+    ],
+  });
+
+  try {
+    mockDb.set(`businesses/${bizId}/customers/c_${testPhone}`, {
+      phone: testPhone,
+      whatsappOptIn: true,
+      whatsappConsentStatus: 'opted_in',
+    });
+
+    // 1. Missing App Secret -> 403 fail closed
+    delete process.env.WHATSAPP_APP_SECRET;
+    process.env.WHATSAPP_VERIFY_TOKEN = 'verify_tok_separate_only';
+    const resNoSecret = await whatsAppPostHandler(
+      new Request('http://localhost/api/webhook/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': `sha256=${'a'.repeat(64)}` },
+        body: stopPayload,
+      })
+    );
+    assert.equal(resNoSecret.status, 403);
+    assert.equal(mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`).whatsappOptIn, true);
+
+    // 2. Missing signature -> 401
+    process.env.WHATSAPP_APP_SECRET = 'real_app_secret_step_3b33';
+    const resMissingSig = await whatsAppPostHandler(
+      new Request('http://localhost/api/webhook/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: stopPayload,
+      })
+    );
+    assert.equal(resMissingSig.status, 401);
+    assert.equal(mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`).whatsappOptIn, true);
+
+    // 3. Invalid signature (signed with WHATSAPP_VERIFY_TOKEN instead of WHATSAPP_APP_SECRET) -> 401
+    const wrongSecretSig = crypto
+      .createHmac('sha256', process.env.WHATSAPP_VERIFY_TOKEN)
+      .update(stopPayload, 'utf8')
+      .digest('hex');
+    const resWrongSecret = await whatsAppPostHandler(
+      new Request('http://localhost/api/webhook/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': `sha256=${wrongSecretSig}` },
+        body: stopPayload,
+      })
+    );
+    assert.equal(resWrongSecret.status, 401);
+    assert.equal(mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`).whatsappOptIn, true);
+
+    // 4. Modified raw body after valid signing -> 401
+    const validSig = crypto
+      .createHmac('sha256', process.env.WHATSAPP_APP_SECRET)
+      .update(stopPayload, 'utf8')
+      .digest('hex');
+    const resTampered = await whatsAppPostHandler(
+      new Request('http://localhost/api/webhook/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': `sha256=${validSig}` },
+        body: `${stopPayload} `,
+      })
+    );
+    assert.equal(resTampered.status, 401);
+    assert.equal(mockDb.get(`businesses/${bizId}/customers/c_${testPhone}`).whatsappOptIn, true);
+
+    // 5. GET verification remains completely separate and still works with WHATSAPP_VERIFY_TOKEN
+    delete process.env.WHATSAPP_APP_SECRET;
+    const resGet = await whatsAppGetHandler(
+      new Request(
+        'http://localhost/api/webhook/whatsapp?hub.mode=subscribe&hub.verify_token=verify_tok_separate_only&hub.challenge=chk_999'
+      )
+    );
+    assert.equal(resGet.status, 200);
+    assert.equal(await resGet.text(), 'chk_999');
+  } finally {
+    if (origAppSecret !== undefined) process.env.WHATSAPP_APP_SECRET = origAppSecret;
+    else delete process.env.WHATSAPP_APP_SECRET;
+    if (origVerifyToken !== undefined) process.env.WHATSAPP_VERIFY_TOKEN = origVerifyToken;
+    else delete process.env.WHATSAPP_VERIFY_TOKEN;
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 39] [MOCKED] Privacy audit preserves historical records, emits two separate server-timestamped events, and implies zero marketing consent', async () => {
+  const mockDb = setupMockFirestoreStore();
+  const restoreAuth = setupMockAuth({ uid: 'uid_privacy_3b33', email: 'privacy3b33@test.com' });
+
+  try {
+    // Pre-existing historical audit entry
+    mockDb.set('users/uid_privacy_3b33/consentAudit/legacy_terms_2025', {
+      id: 'legacy_terms_2025',
+      purpose: 'platform_terms_acceptance',
+      policyVersion: '2025-01-01',
+    });
+
+    const res = await recordTermsAcceptanceAction({
+      idToken: 'mock_valid_token',
+      termsAccepted: true,
+      source: 'google_signup',
+    });
+
+    assert.equal(res.success, true);
+    assert.ok(res.data?.termsAuditId && res.data?.privacyAuditId);
+    assert.notEqual(res.data.termsAuditId, res.data.privacyAuditId);
+    assert.ok(!res.data.termsAuditId.includes('uid_privacy_3b33'));
+    assert.ok(!res.data.privacyAuditId.includes('uid_privacy_3b33'));
+
+    const termsEvent = mockDb.get(`users/uid_privacy_3b33/consentAudit/${res.data.termsAuditId}`);
+    const privacyEvent = mockDb.get(`users/uid_privacy_3b33/consentAudit/${res.data.privacyAuditId}`);
+    assert.equal(termsEvent.purpose, COMPLIANCE_CONSTANTS.PURPOSES.PLATFORM_TERMS);
+    assert.equal(privacyEvent.purpose, COMPLIANCE_CONSTANTS.PURPOSES.PRIVACY_NOTICE);
+    assert.ok(Date.parse(termsEvent.createdAt) > 0);
+    assert.ok(Date.parse(privacyEvent.createdAt) > 0);
+
+    // No marketing consent implied on user profile
+    const userDoc = mockDb.get('users/uid_privacy_3b33');
+    assert.equal(userDoc.whatsappOptIn, undefined);
+
+    // Historical record completely untouched
+    const legacy = mockDb.get('users/uid_privacy_3b33/consentAudit/legacy_terms_2025');
+    assert.deepEqual(legacy, {
+      id: 'legacy_terms_2025',
+      purpose: 'platform_terms_acceptance',
+      policyVersion: '2025-01-01',
+    });
+  } finally {
+    restoreAuth();
+    mockDb.restore();
+  }
+});
+
+test('[STEP 3B.3.3 - 40] [STATIC] Staff UI and Firestore rules enforce evidence classification and block client bypasses', () => {
+  const newCustCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/app/billing/components/NewCustomerDialog.tsx'),
+    'utf8'
+  );
+  const contactRegCode = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/app/whatsapp-automation/contacts/components/ContactRegistry.tsx'),
+    'utf8'
+  );
+  const rulesContent = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
+
+  // Neither UI offers unsupported otp_verification_ref as a selectable option
+  assert.ok(!newCustCode.includes('value="otp_verification_ref"'));
+  assert.ok(!contactRegCode.includes('value="otp_verification_ref"'));
+
+  // Neither UI directly writes whatsappOptIn: true via client Firestore SDK (ignoring comments)
+  const newCustCodeNoComments = newCustCode.replace(/\/\/.*$/gm, '');
+  assert.ok(!newCustCodeNoComments.includes('whatsappOptIn: true'));
+  assert.ok(!contactRegCode.includes('updateData.whatsappOptIn ='));
+
+  // UI explicitly distinguishes Verified Inbound Opt-In, Manually Attested (Paper), and No Valid Consent
+  assert.ok(contactRegCode.includes('Verified Inbound Opt-In'));
+  assert.ok(contactRegCode.includes('Manually Attested (Paper)'));
+  assert.ok(contactRegCode.includes('No Valid Consent'));
+  assert.ok(newCustCode.includes('manualAttestationConfirmed'));
+  assert.ok(contactRegCode.includes('manualAttestationConfirmed'));
+
+  // Local firestore.rules explicitly denies client writes to whatsappInboundMessages
+  assert.ok(
+    /match\s+\/whatsappInboundMessages\/\{msgId\}\s*\{[^}]*allow\s+write:\s*if\s+false;/m.test(rulesContent),
+    'Direct client writes to whatsappInboundMessages must be explicitly blocked'
+  );
 });

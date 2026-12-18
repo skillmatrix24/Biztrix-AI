@@ -22,11 +22,13 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { setDocumentNonBlocking, useFirestore, useAuth } from "@/firebase";
 import { doc, serverTimestamp } from "firebase/firestore";
 import { recordWhatsAppConsentEventAction } from "@/app/actions/consent-actions";
 import { COMPLIANCE_CONSTANTS } from "@/lib/compliance-constants";
+import { toast } from "@/hooks/use-toast";
 
 const CUSTOMER_TYPES = ["Regular", "VIP", "Wholesale", "Risky", "B2B"];
 const INDIAN_STATES = [
@@ -82,6 +84,7 @@ export function NewCustomerDialog({
   const firestore = useFirestore();
   const auth = useAuth();
   const [activeFormTab, setActiveFormTab] = useState("basic");
+  const [isSaving, setIsSaving] = useState(false);
   const [customerFormData, setCustomerFormData] = useState<any>({
     name: "",
     phone: "",
@@ -94,8 +97,9 @@ export function NewCustomerDialog({
     dob: "",
     gender: "Prefer not to say",
     whatsappOptIn: false,
-    evidenceType: "paper_form_ref",
+    evidenceType: "inbound_optin_msg_id",
     evidenceRef: "",
+    manualAttestationConfirmed: false,
     isVip: false,
     primaryBirthdayConsent: false,
     events: [],
@@ -110,68 +114,136 @@ export function NewCustomerDialog({
     }
   }, [isOpen, defaultState, customerFormData.id]);
 
-  const handleSaveCustomer = () => {
-    if (!businessId || !customerFormData.name || !customerFormData.phone) return;
+  const handleSaveCustomer = async () => {
+    if (!businessId || !customerFormData.name || !customerFormData.phone || isSaving) return;
     const cleanPhone = customerFormData.phone.replace(/\D/g, "").slice(-10);
-    const customerId = `c_${cleanPhone}`;
-
-    const hasValidEvidence = Boolean(
-      customerFormData.evidenceRef && customerFormData.evidenceRef.trim().length >= 4
-    );
-    const isOptedIn = Boolean(customerFormData.whatsappOptIn && hasValidEvidence);
-
-    const consentPayload = isOptedIn
-      ? {
-          whatsappOptIn: true,
-          whatsappConsentTimestamp: new Date().toISOString(),
-          whatsappConsentSource: "pos_counter",
-          whatsappConsentStatus: "opted_in",
-          whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-          whatsappConsentEvidenceType: customerFormData.evidenceType || "paper_form_ref",
-          whatsappConsentEvidenceRef: customerFormData.evidenceRef.trim(),
-        }
-      : {
-          whatsappOptIn: false,
-          whatsappConsentTimestamp: new Date().toISOString(),
-          whatsappConsentSource: "pos_counter",
-          whatsappConsentStatus: "opted_out",
-          whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-        };
-
-    if (auth?.currentUser && businessId) {
-      auth.currentUser.getIdToken().then((idToken) => {
-        recordWhatsAppConsentEventAction({
-          idToken,
-          businessId,
-          customerId,
-          phone: cleanPhone,
-          optIn: isOptedIn,
-          source: "pos_counter",
-          textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-          ...(isOptedIn
-            ? {
-                evidenceType: customerFormData.evidenceType || "paper_form_ref",
-                evidenceRef: customerFormData.evidenceRef.trim(),
-              }
-            : {}),
-        }).catch((err) => console.warn("POS consent logging notice:", err));
-      }).catch(() => {});
+    if (cleanPhone.length < 10) {
+      toast({
+        variant: "destructive",
+        title: "Invalid Phone",
+        description: "Please enter a valid 10-digit mobile number.",
+      });
+      return;
     }
 
-    setDocumentNonBlocking(
-      doc(firestore, "businesses", businessId, "customers", customerId),
-      {
-        ...customerFormData,
-        ...consentPayload,
-        id: customerId,
-        createdAt: new Date().toISOString(),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+    const customerId = `c_${cleanPhone}`;
+    const wantsOptIn = Boolean(customerFormData.whatsappOptIn);
+    const selectedEvidenceType = customerFormData.evidenceType || "inbound_optin_msg_id";
+    const trimmedEvidenceRef = String(customerFormData.evidenceRef || "").trim();
 
-    onSaveSuccess(customerId);
-    onOpenChange(false);
+    if (wantsOptIn) {
+      if (trimmedEvidenceRef.length < 4) {
+        toast({
+          variant: "destructive",
+          title: "Consent Evidence Required",
+          description: "Enter a valid evidence reference, or switch off marketing opt-in to save with No Valid Consent.",
+        });
+        return;
+      }
+      if (selectedEvidenceType === "paper_form_ref" && customerFormData.manualAttestationConfirmed !== true) {
+        toast({
+          variant: "destructive",
+          title: "Staff Attestation Required",
+          description: "Confirm the physical consent attestation declaration before recording paper form consent.",
+        });
+        return;
+      }
+    }
+
+    setIsSaving(true);
+    try {
+      // Safe Default: Client writes ALWAYS start with No Valid Consent (opted_out).
+      // Only authoritative server verification in recordWhatsAppConsentEventAction may grant whatsappOptIn: true.
+      const safeDefaultConsent = {
+        whatsappOptIn: false,
+        whatsappConsentTimestamp: new Date().toISOString(),
+        whatsappConsentSource: "pos_counter",
+        whatsappConsentStatus: "opted_out",
+        whatsappConsentVerificationLevel: COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE,
+        whatsappConsentDigitallyVerified: false,
+        whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+      };
+
+      const {
+        evidenceType: _omitType,
+        evidenceRef: _omitRef,
+        manualAttestationConfirmed: _omitAttest,
+        ...profileFields
+      } = customerFormData;
+
+      setDocumentNonBlocking(
+        doc(firestore, "businesses", businessId, "customers", customerId),
+        {
+          ...profileFields,
+          ...safeDefaultConsent,
+          id: customerId,
+          createdAt: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      if (auth?.currentUser && businessId) {
+        try {
+          const idToken = await auth.currentUser.getIdToken();
+          const consentRes = await recordWhatsAppConsentEventAction({
+            idToken,
+            businessId,
+            customerId,
+            phone: cleanPhone,
+            optIn: wantsOptIn,
+            source: "pos_counter",
+            textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+            ...(wantsOptIn
+              ? {
+                  evidenceType: selectedEvidenceType,
+                  evidenceRef: trimmedEvidenceRef,
+                  ...(selectedEvidenceType === "paper_form_ref"
+                    ? {
+                        manualAttestationConfirmed: Boolean(customerFormData.manualAttestationConfirmed),
+                        manualAttestationStatement: COMPLIANCE_CONSTANTS.MANUAL_PAPER_ATTESTATION_STATEMENT,
+                      }
+                    : {}),
+                }
+              : {}),
+          });
+
+          if (wantsOptIn && !consentRes.success) {
+            toast({
+              variant: "destructive",
+              title: "Customer Saved — Opt-In Rejected (No Valid Consent)",
+              description:
+                consentRes.error ||
+                "Consent evidence could not be verified on the server. Customer remains opted out.",
+            });
+          } else if (wantsOptIn && consentRes.success) {
+            const levelLabel =
+              consentRes.data?.verificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.VERIFIED_INBOUND
+                ? "Verified Inbound Customer Opt-In"
+                : "Manually Attested Physical Consent (Not Digitally Verified)";
+            toast({
+              title: "Customer & Consent Recorded",
+              description: `Consent status: ${levelLabel}.`,
+            });
+          }
+        } catch (err: any) {
+          console.warn("POS consent verification notice:", err);
+          if (wantsOptIn) {
+            toast({
+              variant: "destructive",
+              title: "Customer Saved — Opt-In Not Verified",
+              description:
+                "Could not verify consent evidence with the server. Customer defaults to No Valid Consent (opted out).",
+            });
+          }
+        }
+      }
+
+      onSaveSuccess(customerId);
+      onOpenChange(false);
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const addCustomField = () => {
@@ -406,65 +478,114 @@ export function NewCustomerDialog({
             </TabsContent>
 
             <TabsContent value="messages" className="m-0 space-y-5">
-              <div className="p-4 bg-emerald-50 rounded-xl border border-emerald-200 text-left space-y-3">
+              <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-left space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <SmartphoneNfc className="h-4 w-4 text-emerald-700 shrink-0" />
+                    <SmartphoneNfc className="h-4 w-4 text-slate-700 shrink-0" />
                     <div>
-                      <span className="text-xs font-semibold text-emerald-900 block">
+                      <span className="text-xs font-semibold text-slate-900 block">
                         WhatsApp Promotional &amp; Marketing Opt-in
                       </span>
-                      <span className="text-[11px] text-emerald-700 leading-tight block">
-                        Requires affirmative customer evidence under DPDP Act. Transactional bills &amp; OTPs are delivered separately.
+                      <span className="text-[11px] text-slate-600 leading-tight block">
+                        Defaults to No Valid Consent. Requires either a server-verified inbound WhatsApp opt-in message or manually attested physical consent.
                       </span>
                     </div>
                   </div>
                   <Switch
                     checked={customerFormData.whatsappOptIn}
                     onCheckedChange={(v) =>
-                      setCustomerFormData({ ...customerFormData, whatsappOptIn: v })
+                      setCustomerFormData({
+                        ...customerFormData,
+                        whatsappOptIn: v,
+                        manualAttestationConfirmed: v ? customerFormData.manualAttestationConfirmed : false,
+                      })
                     }
                   />
                 </div>
 
                 {customerFormData.whatsappOptIn && (
-                  <div className="pt-2 border-t border-emerald-200/60 space-y-2.5">
+                  <div className="pt-2.5 border-t border-slate-200 space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold text-emerald-950">Evidence Type *</Label>
+                        <Label className="text-[11px] font-semibold text-slate-800">Evidence Source *</Label>
                         <Select
-                          value={customerFormData.evidenceType || "paper_form_ref"}
+                          value={customerFormData.evidenceType || "inbound_optin_msg_id"}
                           onValueChange={(val) =>
-                            setCustomerFormData({ ...customerFormData, evidenceType: val })
+                            setCustomerFormData({
+                              ...customerFormData,
+                              evidenceType: val,
+                              manualAttestationConfirmed: false,
+                            })
                           }
                         >
-                          <SelectTrigger className="h-8 text-xs bg-white border-emerald-200">
+                          <SelectTrigger className="h-8 text-xs bg-white border-slate-200">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="z-[350]">
-                            <SelectItem value="paper_form_ref" className="text-xs">Physical Intake Slip / Form</SelectItem>
-                            <SelectItem value="inbound_optin_msg_id" className="text-xs">Inbound WhatsApp Message ID</SelectItem>
-                            <SelectItem value="otp_verification_ref" className="text-xs">Counter OTP Verification Ref</SelectItem>
+                            <SelectItem value="inbound_optin_msg_id" className="text-xs">
+                              Verified Inbound WhatsApp Opt-In Message ID
+                            </SelectItem>
+                            <SelectItem value="paper_form_ref" className="text-xs">
+                              Physical Consent Form Ref (Manually Attested)
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-[11px] font-semibold text-emerald-950">Evidence Ref ID *</Label>
+                        <Label className="text-[11px] font-semibold text-slate-800">
+                          {customerFormData.evidenceType === "paper_form_ref"
+                            ? "Physical Form / Slip Ref *"
+                            : "Meta Inbound Message ID (wamid) *"}
+                        </Label>
                         <Input
-                          placeholder="e.g. DOC-INTAKE-104"
+                          placeholder={
+                            customerFormData.evidenceType === "paper_form_ref"
+                              ? "e.g. FORM-2026-104"
+                              : "e.g. wamid.HBgM..."
+                          }
                           value={customerFormData.evidenceRef || ""}
                           onChange={(e) =>
                             setCustomerFormData({ ...customerFormData, evidenceRef: e.target.value })
                           }
-                          className="h-8 text-xs bg-white border-emerald-200 font-mono"
+                          className="h-8 text-xs bg-white border-slate-200 font-mono"
                         />
                       </div>
                     </div>
-                    {!customerFormData.evidenceRef?.trim() && (
-                      <p className="text-[10px] text-amber-700 font-medium">
-                        * Notice: Consent cannot be granted without entering a verifiable evidence reference. Unverified toggles default to No Consent.
-                      </p>
+
+                    {customerFormData.evidenceType === "inbound_optin_msg_id" ? (
+                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-[11px] text-emerald-900">
+                        <strong>Server-Verified Inbound Opt-In:</strong> The server verifies that this exact message ID exists in your HMAC-authenticated inbound WhatsApp records, matches this business account and customer phone, and contains an explicit opt-in reply (e.g. YES / OPT IN).
+                      </div>
+                    ) : (
+                      <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 space-y-2">
+                        <p className="text-[11px] font-semibold text-amber-950">
+                          Manually Attested Physical Consent — Not Independently Digitally Verified
+                        </p>
+                        <div className="flex items-start gap-2">
+                          <Checkbox
+                            id="new-cust-paper-attestation"
+                            checked={customerFormData.manualAttestationConfirmed === true}
+                            onCheckedChange={(checked) =>
+                              setCustomerFormData({
+                                ...customerFormData,
+                                manualAttestationConfirmed: checked === true,
+                              })
+                            }
+                            className="mt-0.5"
+                          />
+                          <label
+                            htmlFor="new-cust-paper-attestation"
+                            className="text-[11px] text-amber-900 leading-snug cursor-pointer"
+                          >
+                            I declare as an authorized representative that this customer gave genuine signed physical permission for WhatsApp promotional messages. I understand Biztrix cannot digitally verify physical forms.
+                          </label>
+                        </div>
+                      </div>
                     )}
+
+                    <p className="text-[10px] text-slate-500">
+                      Note: OTP-based marketing consent is currently unavailable (no server-verified OTP consent service is active). Unverified or rejected references default to No Valid Consent.
+                    </p>
                   </div>
                 )}
               </div>
@@ -571,11 +692,11 @@ export function NewCustomerDialog({
           </Button>
           <Button
             type="button"
-            disabled={!customerFormData.name || !customerFormData.phone}
+            disabled={!customerFormData.name || !customerFormData.phone || isSaving}
             onClick={handleSaveCustomer}
             className="flex-1 h-10 bg-primary hover:bg-primary/90 text-xs font-bold rounded-lg text-white"
           >
-            Save Customer
+            {isSaving ? "Saving..." : "Save Customer"}
           </Button>
         </DialogFooter>
       </DialogContent>

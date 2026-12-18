@@ -84,6 +84,8 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [editingContact, setEditingContact] = useState<any>(null);
+  const [originalEditingOptIn, setOriginalEditingOptIn] = useState<boolean>(false);
+  const [isSavingContact, setIsSavingContact] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
 
   const [isTemplateDialogOpen, setIsTemplateDialogOpen] = useState(false);
@@ -135,8 +137,20 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
   const handleOpenEdit = (contact: any) => {
     const tagsStr = (contact.tags || []).join(", ");
     const groupsStr = (contact.groups || []).join(", ");
+    const currentlyOptedIn = contact.whatsappOptIn === true && contact.whatsappConsentStatus !== "opted_out";
+    const resolvedType =
+      contact.whatsappConsentEvidenceType === "inbound_optin_msg_id" ||
+      contact.whatsappConsentEvidenceType === "paper_form_ref"
+        ? contact.whatsappConsentEvidenceType
+        : "inbound_optin_msg_id";
+    setOriginalEditingOptIn(currentlyOptedIn);
     setEditingContact({
       ...contact,
+      whatsappOptIn: currentlyOptedIn,
+      whatsappConsentEvidenceType: resolvedType,
+      originalEvidenceType: resolvedType,
+      originalEvidenceRef: String(contact.whatsappConsentEvidenceRef || "").trim(),
+      manualAttestationConfirmed: false,
       tagsInput: tagsStr,
       groupsInput: groupsStr,
     });
@@ -144,7 +158,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
   };
 
   const handleUpdateContact = async () => {
-    if (!businessId || !editingContact) return;
+    if (!businessId || !editingContact || isSavingContact) return;
     const oldId = editingContact.id;
     const newPhone = editingContact.phone.trim();
 
@@ -153,81 +167,150 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
       return;
     }
 
-    const finalTags = (editingContact.tagsInput || "")
-      .split(",")
-      .map((s: string) => s.trim())
-      .filter(Boolean);
-    const finalGroups = (editingContact.groupsInput || "")
-      .split(",")
-      .map((s: string) => s.trim())
-      .filter(Boolean);
+    const wantsOptIn = editingContact.whatsappOptIn === true;
+    const selectedEvidenceType = editingContact.whatsappConsentEvidenceType || "inbound_optin_msg_id";
+    const trimmedEvidenceRef = String(editingContact.whatsappConsentEvidenceRef || "").trim();
 
-    const updateData: Record<string, any> = {
-      name: editingContact.name,
-      phone: newPhone,
-      email: editingContact.email || "",
-      city: editingContact.city || "",
-      tags: finalTags,
-      groups: finalGroups,
-      updatedAt: serverTimestamp(),
-    };
+    // Determine whether consent state or consent evidence is actually being modified
+    const evidenceChanged =
+      selectedEvidenceType !== editingContact.originalEvidenceType ||
+      trimmedEvidenceRef !== String(editingContact.originalEvidenceRef || "").trim();
+    const isOptInSubmission = wantsOptIn && (!originalEditingOptIn || evidenceChanged);
+    const isOptOutSubmission = !wantsOptIn && originalEditingOptIn;
+    const shouldCallConsentAction = isOptInSubmission || isOptOutSubmission;
 
-    if (editingContact.whatsappOptIn !== undefined) {
-      const hasEvidence = Boolean(
-        editingContact.whatsappConsentEvidenceRef &&
-        editingContact.whatsappConsentEvidenceRef.trim().length >= 4
-      );
-      // Under DPDP Act rules, staff toggle alone cannot grant opt-in without evidence
-      const isOptIn = editingContact.whatsappOptIn === true && hasEvidence;
-      updateData.whatsappOptIn = isOptIn;
-      updateData.whatsappConsentStatus = isOptIn ? "opted_in" : "opted_out";
-      updateData.whatsappConsentSource = editingContact.whatsappConsentSource || (isOptIn ? "verified_evidence" : "staff_opt_out");
-      updateData.whatsappConsentTimestamp = new Date().toISOString();
-      updateData.whatsappConsentTextVersion = COMPLIANCE_CONSTANTS.TERMS_VERSION;
-      if (isOptIn) {
-        updateData.whatsappConsentEvidenceType = editingContact.whatsappConsentEvidenceType || "paper_form_ref";
-        updateData.whatsappConsentEvidenceRef = editingContact.whatsappConsentEvidenceRef.trim();
+    if (isOptInSubmission) {
+      if (trimmedEvidenceRef.length < 4) {
+        toast({
+          variant: "destructive",
+          title: "Consent Evidence Required",
+          description: "Enter a valid inbound WhatsApp message ID or physical form reference to grant opt-in.",
+        });
+        return;
       }
-
-      if (auth?.currentUser && businessId) {
-        auth.currentUser.getIdToken().then((idToken) => {
-          recordWhatsAppConsentEventAction({
-            idToken,
-            businessId,
-            customerId: `c_${newPhone.slice(-10)}`,
-            phone: newPhone,
-            optIn: isOptIn,
-            source: isOptIn ? "contact_registry_verified" : "contact_registry_opt_out",
-            textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-            ...(isOptIn
-              ? {
-                  evidenceType: editingContact.whatsappConsentEvidenceType || "paper_form_ref",
-                  evidenceRef: editingContact.whatsappConsentEvidenceRef.trim(),
-                }
-              : {}),
-          }).catch((err) => console.warn("Consent audit log notice:", err));
-        }).catch(() => {});
+      if (selectedEvidenceType === "paper_form_ref" && editingContact.manualAttestationConfirmed !== true) {
+        toast({
+          variant: "destructive",
+          title: "Staff Attestation Required",
+          description:
+            "Physical paper consent requires explicitly checking the attestation declaration. Paper forms are manually attested and not digitally verified.",
+        });
+        return;
       }
     }
 
-    if (oldId !== newPhone) {
-      const newRef = doc(firestore, "businesses", businessId, "globalContacts", newPhone);
-      setDocumentNonBlocking(
-        newRef,
-        { ...updateData, id: newPhone, createdAt: editingContact.createdAt || serverTimestamp() },
-        { merge: true }
-      );
-      deleteDocumentNonBlocking(doc(firestore, "businesses", businessId, "globalContacts", oldId));
-      toast({ title: "Contact Re-mapped" });
-    } else {
-      updateDocumentNonBlocking(doc(firestore, "businesses", businessId, "globalContacts", oldId), updateData);
-      toast({ title: "Contact Updated" });
-    }
+    setIsSavingContact(true);
+    try {
+      const finalTags = (editingContact.tagsInput || "")
+        .split(",")
+        .map((s: string) => s.trim())
+        .filter(Boolean);
+      const finalGroups = (editingContact.groupsInput || "")
+        .split(",")
+        .map((s: string) => s.trim())
+        .filter(Boolean);
 
-    setIsEditOpen(false);
-    setTimeout(() => {
-      setEditingContact(null);
-    }, 150);
+      // Profile metadata update ONLY — client NEVER writes whatsappOptIn: true directly.
+      const updateData: Record<string, any> = {
+        name: editingContact.name,
+        phone: newPhone,
+        email: editingContact.email || "",
+        city: editingContact.city || "",
+        tags: finalTags,
+        groups: finalGroups,
+        updatedAt: serverTimestamp(),
+      };
+
+      if (shouldCallConsentAction) {
+        if (!auth?.currentUser) {
+          toast({
+            variant: "destructive",
+            title: "Sign-In Required",
+            description: "Authenticated session is required to record consent changes.",
+          });
+          return;
+        }
+
+        const idToken = await auth.currentUser.getIdToken();
+        const consentRes = await recordWhatsAppConsentEventAction({
+          idToken,
+          businessId,
+          customerId: `c_${newPhone.replace(/\D/g, "").slice(-10)}`,
+          phone: newPhone,
+          optIn: wantsOptIn,
+          source: wantsOptIn
+            ? selectedEvidenceType === "paper_form_ref"
+              ? "contact_registry_manual_attestation"
+              : "contact_registry_inbound_verified"
+            : "contact_registry_opt_out",
+          textVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
+          ...(wantsOptIn
+            ? {
+                evidenceType: selectedEvidenceType,
+                evidenceRef: trimmedEvidenceRef,
+                ...(selectedEvidenceType === "paper_form_ref"
+                  ? {
+                      manualAttestationConfirmed: true,
+                      manualAttestationStatement: COMPLIANCE_CONSTANTS.MANUAL_PAPER_ATTESTATION_STATEMENT,
+                    }
+                  : {}),
+              }
+            : {}),
+        });
+
+        if (!consentRes.success) {
+          toast({
+            variant: "destructive",
+            title: wantsOptIn ? "Opt-In Rejected (No Valid Consent)" : "Consent Update Failed",
+            description:
+              consentRes.error ||
+              "Server rejected the consent evidence. Contact remains without valid marketing consent.",
+          });
+          return;
+        }
+
+        if (isOptInSubmission) {
+          const levelLabel =
+            consentRes.data?.verificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.VERIFIED_INBOUND
+              ? "Verified Inbound Customer Opt-In"
+              : "Manually Attested Physical Consent (Not Digitally Verified)";
+          toast({
+            title: "Consent Recorded",
+            description: `Status updated: ${levelLabel}.`,
+          });
+        }
+      }
+
+      if (oldId !== newPhone) {
+        const newRef = doc(firestore, "businesses", businessId, "globalContacts", newPhone);
+        setDocumentNonBlocking(
+          newRef,
+          { ...updateData, id: newPhone, createdAt: editingContact.createdAt || serverTimestamp() },
+          { merge: true }
+        );
+        deleteDocumentNonBlocking(doc(firestore, "businesses", businessId, "globalContacts", oldId));
+        toast({ title: "Contact Re-mapped" });
+      } else {
+        updateDocumentNonBlocking(doc(firestore, "businesses", businessId, "globalContacts", oldId), updateData);
+        if (!isOptInSubmission) {
+          toast({ title: "Contact Updated" });
+        }
+      }
+
+      setIsEditOpen(false);
+      setTimeout(() => {
+        setEditingContact(null);
+      }, 150);
+    } catch (err: any) {
+      console.error("Contact update error:", err);
+      toast({
+        variant: "destructive",
+        title: "Update Failed",
+        description: err?.message || "Could not update contact consent.",
+      });
+    } finally {
+      setIsSavingContact(false);
+    }
   };
 
   const handleOpenBulkTemplate = async () => {
@@ -554,13 +637,26 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                         </div>
                       </TableCell>
                       <TableCell>
-                        {c.whatsappOptIn === true ? (
-                          <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-[10px] font-semibold gap-1">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 inline-block" /> Opted In
-                          </Badge>
+                        {c.whatsappOptIn === true && c.whatsappConsentStatus !== "opted_out" ? (
+                          c.whatsappConsentVerificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.VERIFIED_INBOUND ||
+                          (c.whatsappConsentEvidenceType === "inbound_optin_msg_id" &&
+                            c.whatsappConsentDigitallyVerified === true) ? (
+                            <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-200 text-[10px] font-semibold gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 inline-block" /> Verified Inbound Opt-In
+                            </Badge>
+                          ) : c.whatsappConsentVerificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.MANUALLY_ATTESTED ||
+                            c.whatsappConsentEvidenceType === "paper_form_ref" ? (
+                            <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-200 text-[10px] font-semibold gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-600 inline-block" /> Manually Attested (Paper)
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300 text-[10px] font-semibold gap-1">
+                              <span className="h-1.5 w-1.5 rounded-full bg-slate-500 inline-block" /> Legacy Opt-In (Unverified)
+                            </Badge>
+                          )
                         ) : (
                           <Badge variant="outline" className="bg-slate-50 text-slate-500 border-slate-200 text-[10px] gap-1">
-                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400 inline-block" /> No Consent
+                            <span className="h-1.5 w-1.5 rounded-full bg-slate-400 inline-block" /> No Valid Consent
                           </Badge>
                         )}
                       </TableCell>
@@ -679,7 +775,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                   <div className="space-y-0.5">
                     <Label className="text-xs font-bold text-slate-900 block">WhatsApp Promotional Opt-In</Label>
                     <p className="text-[11px] text-slate-500 leading-tight">
-                      Requires affirmative customer evidence under DPDP Act. Transactional bills &amp; OTPs do not require this.
+                      Requires server-verified inbound opt-in or manually attested physical consent. Transactional bills &amp; OTPs do not require this.
                     </p>
                   </div>
                   <Switch
@@ -688,37 +784,60 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                       setEditingContact({
                         ...editingContact,
                         whatsappOptIn: val,
-                        whatsappConsentEvidenceType: editingContact?.whatsappConsentEvidenceType || "paper_form_ref",
+                        whatsappConsentEvidenceType:
+                          editingContact?.whatsappConsentEvidenceType === "paper_form_ref"
+                            ? "paper_form_ref"
+                            : "inbound_optin_msg_id",
+                        manualAttestationConfirmed: false,
                       })
                     }
                   />
                 </div>
 
                 {editingContact?.whatsappOptIn && (
-                  <div className="pt-2 border-t border-slate-200 space-y-2">
+                  <div className="pt-2 border-t border-slate-200 space-y-2.5">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <Label className="text-[10px] font-semibold text-slate-700">Evidence Source</Label>
                         <Select
-                          value={editingContact?.whatsappConsentEvidenceType || "paper_form_ref"}
+                          value={
+                            editingContact?.whatsappConsentEvidenceType === "paper_form_ref"
+                              ? "paper_form_ref"
+                              : "inbound_optin_msg_id"
+                          }
                           onValueChange={(val) =>
-                            setEditingContact({ ...editingContact, whatsappConsentEvidenceType: val })
+                            setEditingContact({
+                              ...editingContact,
+                              whatsappConsentEvidenceType: val,
+                              manualAttestationConfirmed: false,
+                            })
                           }
                         >
                           <SelectTrigger className="h-8 text-xs bg-white">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent className="z-[350]">
-                            <SelectItem value="paper_form_ref" className="text-xs">Physical Intake Slip / Form</SelectItem>
-                            <SelectItem value="inbound_optin_msg_id" className="text-xs">Inbound WhatsApp Message ID</SelectItem>
-                            <SelectItem value="otp_verification_ref" className="text-xs">Counter OTP Verification Ref</SelectItem>
+                            <SelectItem value="inbound_optin_msg_id" className="text-xs">
+                              Verified Inbound WhatsApp Message ID
+                            </SelectItem>
+                            <SelectItem value="paper_form_ref" className="text-xs">
+                              Physical Paper Form Ref (Manually Attested)
+                            </SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-[10px] font-semibold text-slate-700">Evidence Ref ID</Label>
+                        <Label className="text-[10px] font-semibold text-slate-700">
+                          {editingContact?.whatsappConsentEvidenceType === "paper_form_ref"
+                            ? "Physical Form Ref ID"
+                            : "Meta Inbound Message ID (wamid)"}
+                        </Label>
                         <Input
-                          placeholder="e.g. DOC-INTAKE-104"
+                          placeholder={
+                            editingContact?.whatsappConsentEvidenceType === "paper_form_ref"
+                              ? "e.g. FORM-2026-104"
+                              : "e.g. wamid.HBgM..."
+                          }
                           value={editingContact?.whatsappConsentEvidenceRef || ""}
                           onChange={(e) =>
                             setEditingContact({ ...editingContact, whatsappConsentEvidenceRef: e.target.value })
@@ -727,19 +846,68 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
                         />
                       </div>
                     </div>
-                    {!editingContact?.whatsappConsentEvidenceRef?.trim() && (
-                      <p className="text-[10px] text-amber-700 font-medium">
-                        * Notice: Valid evidence reference is required. Unverified toggles remain opted-out.
+
+                    {editingContact?.whatsappConsentEvidenceType === "paper_form_ref" ? (
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 space-y-1.5">
+                        <p className="text-[10px] font-bold text-amber-950">
+                          Manually Attested Physical Consent — Not Digitally Verified
+                        </p>
+                        <div className="flex items-start gap-2">
+                          <Checkbox
+                            id="edit-contact-paper-attestation"
+                            checked={editingContact?.manualAttestationConfirmed === true}
+                            onCheckedChange={(checked) =>
+                              setEditingContact({
+                                ...editingContact,
+                                manualAttestationConfirmed: checked === true,
+                              })
+                            }
+                            className="mt-0.5"
+                          />
+                          <label
+                            htmlFor="edit-contact-paper-attestation"
+                            className="text-[10px] text-amber-900 leading-snug cursor-pointer"
+                          >
+                            I attest as an authorized business representative that genuine signed physical customer permission was obtained. Biztrix cannot digitally verify paper forms.
+                          </label>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg p-2">
+                        <strong>Server-Verified Inbound Opt-In:</strong> Validated server-side against HMAC-authenticated Meta inbound messages for this business account and customer phone.
                       </p>
                     )}
+
+                    <p className="text-[10px] text-slate-500">
+                      OTP-based marketing opt-in is not supported. Unverified references are rejected and default to No Valid Consent.
+                    </p>
                   </div>
                 )}
 
                 {editingContact?.whatsappConsentTimestamp && (
-                  <div className="text-[10px] font-mono text-slate-500 pt-1 border-t border-slate-200">
-                    Consent recorded: {editingContact.whatsappConsentTimestamp} ({editingContact.whatsappConsentSource || "staff"})
+                  <div className="text-[10px] font-mono text-slate-500 pt-1.5 border-t border-slate-200 space-y-0.5">
+                    <div>
+                      Last recorded: {editingContact.whatsappConsentTimestamp} ({editingContact.whatsappConsentSource || "staff"})
+                    </div>
+                    <div>
+                      Classification:{" "}
+                      {editingContact.whatsappOptIn === true && editingContact.whatsappConsentStatus !== "opted_out" ? (
+                        editingContact.whatsappConsentVerificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.VERIFIED_INBOUND ? (
+                          <span className="text-emerald-700 font-semibold">Verified Inbound Customer Opt-In</span>
+                        ) : editingContact.whatsappConsentVerificationLevel === COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.MANUALLY_ATTESTED ||
+                          editingContact.whatsappConsentEvidenceType === "paper_form_ref" ? (
+                          <span className="text-amber-800 font-semibold">Manually Attested Physical Consent (Not Digitally Verified)</span>
+                        ) : (
+                          <span className="text-slate-700 font-semibold">Legacy Opt-In (Unclassified)</span>
+                        )
+                      ) : (
+                        <span className="text-slate-600 font-semibold">No Valid Consent</span>
+                      )}
+                    </div>
                     {editingContact.whatsappConsentEvidenceRef && (
-                      <span className="block text-emerald-700">Evidence: [{editingContact.whatsappConsentEvidenceType || "ref"}] {editingContact.whatsappConsentEvidenceRef}</span>
+                      <span className="block text-slate-600">
+                        Ref: [{editingContact.whatsappConsentEvidenceType || "ref"}] {editingContact.whatsappConsentEvidenceRef}
+                      </span>
                     )}
                   </div>
                 )}
@@ -749,9 +917,10 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
           <DialogFooter className="p-5 bg-slate-50 border-t border-slate-100">
             <Button
               onClick={handleUpdateContact}
+              disabled={isSavingContact}
               className="w-full h-10 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-xl"
             >
-              Save Changes
+              {isSavingContact ? "Verifying & Saving..." : "Save Changes"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -113,6 +113,8 @@ import Script from "next/script";
 import {
   sendWhatsAppTemplate,
   sendMemberVerificationOtpAction,
+  verifyMemberVerificationOtpAction,
+  issueMembershipCardAction,
 } from "@/app/actions/whatsapp-actions";
 import { calculateGST } from "@/lib/mock-db";
 
@@ -210,6 +212,7 @@ export default function MembershipsPage() {
   const [otpSent, setOtpSent] = useState(false);
   const [otp, setOtp] = useState("");
   const [generatedOtp, setGeneratedOtp] = useState("");
+  const [activeChallengeId, setActiveChallengeId] = useState("");
   const [isOtpLoading, setIsOtpLoading] = useState(false);
   const [isVerified, setIsVerified] = useState(false);
   const [waFallbackLink, setWaFallbackLink] = useState("");
@@ -435,25 +438,37 @@ export default function MembershipsPage() {
     setIsOtpLoading(true);
     setOtpDeliveryError("");
     try {
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
-      setGeneratedOtp(code);
-
       const idToken = user ? await user.getIdToken() : undefined;
+      if (!idToken) {
+        toast({
+          variant: "destructive",
+          title: "Session Expired",
+          description: "Please sign in again to verify members.",
+        });
+        setIsOtpLoading(false);
+        return;
+      }
+
       const res = await sendMemberVerificationOtpAction(
         businessId,
         customer.phone,
         customer.name,
-        code,
+        "",
         idToken
       );
 
       setOtpSent(true);
-      if (res.waLink) setWaFallbackLink(res.waLink);
+      if (res.challengeId) {
+        setActiveChallengeId(res.challengeId);
+      }
+      if (res.waLink) {
+        setWaFallbackLink(res.waLink);
+      }
 
       if (res.success) {
         toast({
           title: "OTP Sent",
-          description: `Verification code sent to ${customer.phone} via WhatsApp.`,
+          description: `Verification code dispatched to ${customer.phone} via WhatsApp.`,
         });
       } else {
         setOtpDeliveryError(res.error || "WhatsApp delivery failed");
@@ -462,7 +477,7 @@ export default function MembershipsPage() {
           title: "WhatsApp Dispatch Alert",
           description:
             res.error ||
-            "Could not deliver via Meta Cloud API. Use WhatsApp Web link or Staff Override below.",
+            "Could not deliver via Meta Cloud API. Check WhatsApp configuration.",
         });
       }
     } catch (e: any) {
@@ -479,20 +494,58 @@ export default function MembershipsPage() {
   };
 
   const handleVerifyOtp = async () => {
-    if (!otp || !generatedOtp) return;
-    setIsOtpLoading(true);
-
-    if (otp === generatedOtp) {
-      setIsVerified(true);
-      toast({ title: "Identity Confirmed", description: "OTP verification successful." });
-    } else {
+    if (!otp || otp.trim().length !== 6) {
       toast({
         variant: "destructive",
         title: "Invalid Code",
-        description: "The verification code does not match.",
+        description: "Please enter the 6-digit verification code.",
       });
+      return;
     }
-    setIsOtpLoading(false);
+
+    const customer = customers.find((c: any) => c.id === formData.customerId);
+    if (!customer?.phone || !businessId) return;
+
+    setIsOtpLoading(true);
+    try {
+      const idToken = user ? await user.getIdToken() : undefined;
+      if (!idToken) {
+        toast({
+          variant: "destructive",
+          title: "Session Expired",
+          description: "Please sign in again to verify members.",
+        });
+        setIsOtpLoading(false);
+        return;
+      }
+
+      const res = await verifyMemberVerificationOtpAction({
+        businessId,
+        customerPhone: customer.phone,
+        otp: otp.trim(),
+        idToken,
+        challengeId: activeChallengeId || undefined,
+      });
+
+      if (res.success && res.verified) {
+        setIsVerified(true);
+        toast({ title: "Identity Confirmed", description: "OTP verification successful." });
+      } else {
+        toast({
+          variant: "destructive",
+          title: "Invalid Code",
+          description: res.error || "The verification code does not match or has expired.",
+        });
+      }
+    } catch (err: any) {
+      toast({
+        variant: "destructive",
+        title: "Verification Error",
+        description: err.message || "Failed to verify code.",
+      });
+    } finally {
+      setIsOtpLoading(false);
+    }
   };
 
   const handleOnboard = async () => {
@@ -512,70 +565,46 @@ export default function MembershipsPage() {
 
     setIsSubmitting(true);
     try {
-      let finalCardNumber = formData.manualCardNumber.trim().toUpperCase();
-
-      if (!finalCardNumber) {
-        const coll = collection(firestore, "businesses", businessId, "memberships");
-        const snapshot = await getCountFromServer(coll);
-        const nextSeq = snapshot.data().count + 1;
-        const formattedSeq = nextSeq < 10 ? `0${nextSeq}` : nextSeq.toString();
-
-        const config = business?.cardConfig || { prefix: "BIZ" };
-        finalCardNumber = `${config.prefix}-${formData.tier.toUpperCase()}-${new Date().getFullYear()}-${formattedSeq}`;
+      const idToken = user ? await user.getIdToken() : undefined;
+      if (!idToken) {
+        toast({
+          variant: "destructive",
+          title: "Session Expired",
+          description: "Please sign in again to issue membership cards.",
+        });
+        setIsSubmitting(false);
+        return;
       }
-
-      const customer = customers.find((c: any) => c.id === formData.customerId);
-      const tierObj = tiers.find(
-        (t: any) => t.name.toLowerCase() === formData.tier.toLowerCase()
-      );
 
       const isGift = Boolean(formData.isGift);
       const isDisc = Boolean(formData.isDiscount);
-      const regType = isGift
-        ? "Gifted"
-        : isDisc
-          ? "Discounted"
-          : "Manual";
-
       const finalPaidAmount = isGift ? 0 : (parseFloat(formData.paidAmount) || 0);
-      const memberId = `mem_${formData.customerId}`;
 
-      const memberData = {
-        ...formData,
-        id: memberId,
+      // Server-authoritative card issuance: validates OTP challenge, merchant auth & RBAC
+      const issueRes = await issueMembershipCardAction({
+        businessId,
         customerId: formData.customerId,
-        customerName: customer?.name || "Member",
-        status: "active",
-        registrationType: regType,
-        isGift,
-        isDiscount: isDisc,
-        startDate: new Date().toISOString(),
-        walletBalance: parseFloat(formData.walletBalance) || 0,
-        rewardPoints: parseInt(formData.rewardPoints) || 0,
-        pointsMultiplier: parseFloat(tierObj?.pointsMultiplier) || 1,
-        cashbackPercent: parseFloat(tierObj?.cashbackPercent) || 0,
-        createdAt: serverTimestamp(),
-        sharePublic: true,
-        cardNumber: finalCardNumber,
-        cardIssuedAt: new Date().toISOString(),
-        isVerified: true,
-        paidAmount: finalPaidAmount,
-      };
+        idToken,
+        challengeId: activeChallengeId || undefined,
+        formData: {
+          ...formData,
+          paidAmount: finalPaidAmount,
+        },
+      });
 
-      const docRef = doc(firestore, "businesses", businessId, "memberships", memberId);
-      await setDocumentNonBlocking(docRef, memberData, { merge: true });
-
-      // Synchronize customer profile so loyalty tier is updated, and if gifted ensure creditBalance is 0
-      const customerRef = doc(firestore, "businesses", businessId, "customers", formData.customerId);
-      const custUpdate: Record<string, any> = {
-        loyaltyTier: formData.tier,
-        updatedAt: serverTimestamp(),
-      };
-      if (isGift) {
-        custUpdate.creditBalance = 0;
-        custUpdate.lastSettlementNote = "Complimentary Gift Membership Issued (₹0 Udhaar)";
+      if (!issueRes.success || !issueRes.cardNumber) {
+        toast({
+          variant: "destructive",
+          title: "Onboarding Failed",
+          description: issueRes.error || "Could not issue membership card. Please try again.",
+        });
+        setIsSubmitting(false);
+        return;
       }
-      await updateDocumentNonBlocking(customerRef, custUpdate);
+
+      const finalCardNumber = issueRes.cardNumber;
+      const memberId = issueRes.memberId || `mem_${formData.customerId}`;
+      const customer = customers.find((c: any) => c.id === formData.customerId);
 
       if (!formData.isGift && parseFloat(formData.paidAmount) > 0) {
         const cashbookRef = collection(firestore, "businesses", businessId, "cashbook");
@@ -1079,30 +1108,12 @@ export default function MembershipsPage() {
                             </Button>
                           </div>
 
-                          {isAdminOrStaff && generatedOtp && (
-                            <div className="p-3 rounded-xl bg-white border border-slate-200 flex items-center justify-between">
-                              <div className="text-left">
-                                <p className="text-xs text-slate-500">Staff Override Code</p>
-                                <p className="text-sm font-mono font-bold text-slate-900 tracking-wider">
-                                  {generatedOtp}
-                                </p>
-                              </div>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => {
-                                  setOtp(generatedOtp);
-                                  setIsVerified(true);
-                                  toast({
-                                    title: "Staff Override Verified",
-                                    description: "Identity confirmed via staff authorization.",
-                                  });
-                                }}
-                                className="h-8 px-3 text-xs font-semibold rounded-lg"
-                              >
-                                Auto-Fill & Verify
-                              </Button>
+                          {isAdminOrStaff && (
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-left">
+                              <p className="text-xs font-semibold text-slate-700">Cryptographic Mobile Verification</p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Server-authoritative OTP hash verification is enforced. Staff must enter the code received on the customer&apos;s mobile device.
+                              </p>
                             </div>
                           )}
                         </div>

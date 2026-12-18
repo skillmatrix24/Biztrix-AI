@@ -36,13 +36,18 @@ export function middleware(request: NextRequest) {
   // Only trigger for non-development and non-platform hostnames
   const isDevHost =
     !hostname ||
+    !hostname.includes('.') ||
     hostname === '127.0.0.1' ||
     hostname === '0.0.0.0' ||
     hostname === '::1' ||
     hostname === '[::1]' ||
     /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) ||
+    hostname.endsWith('.internal') ||
+    hostname.endsWith('.local') ||
     hostname.includes('localhost') ||
     hostname.includes('run.app') ||
+    hostname.includes('aistudio') ||
+    hostname.includes('cloudworkstations.dev') ||
     hostname.includes('studio-');
   
   if (!isPlatformDomain && !isDevHost) {

@@ -1,23 +1,11 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { firebaseConfig } from '@/firebase/config';
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { 
-  getFirestore,
-  collection, 
-  query, 
-  where, 
-  getDocs, 
-  doc, 
-  limit, 
-  setDoc, 
-  serverTimestamp, 
-  updateDoc, 
-  increment,
-  addDoc
-} from 'firebase/firestore';
+import { initializeAdmin } from '@/firebase/admin';
 import { sendWhatsAppText } from '@/app/actions/whatsapp-actions';
-import { recordInboundWhatsAppStop } from '@/app/actions/consent-actions';
+import {
+  recordInboundWhatsAppStop,
+  recordAuthenticatedInboundWhatsAppMessage,
+} from '@/app/actions/consent-actions';
 import { COMPLIANCE_CONSTANTS } from '@/lib/compliance-constants';
 
 /**
@@ -143,9 +131,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Malformed JSON payload' }, { status: 400 });
   }
 
-  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  const firestore = getFirestore(app);
-
   // 1. Basic Validation
   if (!body.object) return NextResponse.json({ status: 'ok' });
 
@@ -157,17 +142,23 @@ export async function POST(request: Request) {
   if (!value) return NextResponse.json({ status: 'ok' });
 
   try {
+    const { admin, db } = initializeAdmin();
+
     // 2. Resolve Business Context using Phone Number ID
     const phoneId = metadata?.phone_number_id;
     if (!phoneId) return NextResponse.json({ status: 'ok' });
 
-    const bizQuery = query(collection(firestore, 'businesses'), where('whatsappApiConfig.phoneId', '==', phoneId));
-    const bizSnap = await getDocs(bizQuery);
+    const bizSnap = await db
+      .collection('businesses')
+      .where('whatsappApiConfig.phoneId', '==', String(phoneId))
+      .limit(1)
+      .get();
     
     if (bizSnap.empty) return NextResponse.json({ error: 'Business node not found' }, { status: 404 });
     
-    const businessId = bizSnap.docs[0].id;
-    const businessData = bizSnap.docs[0].data();
+    const businessDoc = bizSnap.docs[0];
+    const businessId = businessDoc.id;
+    const businessData = businessDoc.data() || {};
 
     // 3. Early Entitlement Gate (Fix P1: Inbound Logic Leak)
     // Only process automation or logging if the business has a paid WhatsApp addon.
@@ -189,17 +180,21 @@ export async function POST(request: Request) {
       const status = statusUpdate.status; // delivered, read, etc.
       const recipientPhone = statusUpdate.recipient_id;
 
-      // Find the message in the chat sub-collection
-      const messagesRef = collection(firestore, 'businesses', businessId, 'chats', recipientPhone, 'messages');
-      const msgQuery = query(messagesRef, where('wam_id', '==', messageId), limit(1));
-      const msgSnap = await getDocs(msgQuery);
+      if (recipientPhone && messageId) {
+        const messagesCol = db
+          .collection('businesses')
+          .doc(businessId)
+          .collection('chats')
+          .doc(String(recipientPhone))
+          .collection('messages');
+        const msgSnap = await messagesCol.where('wam_id', '==', String(messageId)).limit(1).get();
 
-      if (!msgSnap.empty) {
-        const msgDocRef = doc(firestore, 'businesses', businessId, 'chats', recipientPhone, 'messages', msgSnap.docs[0].id);
-        await updateDoc(msgDocRef, {
-          status: status,
-          updatedAt: serverTimestamp()
-        });
+        if (!msgSnap.empty) {
+          await msgSnap.docs[0].ref.update({
+            status: status,
+            updatedAt: new Date().toISOString(),
+          });
+        }
       }
       return NextResponse.json({ status: 'status_updated' });
     }
@@ -207,36 +202,88 @@ export async function POST(request: Request) {
     // 5. Handle Incoming Messages
     if (value.messages && value.messages.length > 0) {
       const message = value.messages[0];
-      const from = message.from; 
-      const text = (message.text?.body || message.button?.text || "").trim();
+      const from = String(message.from || '').trim(); 
+      const text = (
+        message.text?.body ||
+        message.button?.text ||
+        message.interactive?.button_reply?.title ||
+        message.interactive?.list_reply?.title ||
+        ""
+      ).trim();
       const messageId = message.id;
 
-      const chatRef = doc(firestore, 'businesses', businessId, 'chats', from);
-      const messagesRef = collection(firestore, 'businesses', businessId, 'chats', from, 'messages');
+      if (!from) {
+        return NextResponse.json({ status: 'ok' });
+      }
+
+      // 5a. Persist authoritative HMAC-verified inbound message record via Admin SDK
+      // Used as tamper-resistant server evidence for `inbound_optin_msg_id` consent verification.
+      if (messageId && phoneId) {
+        const recordRes = await recordAuthenticatedInboundWhatsAppMessage({
+          businessId,
+          businessPhoneNumberId: String(phoneId),
+          wamId: String(messageId),
+          fromPhone: from,
+          text,
+          messageType: String(message.type || 'text'),
+          webhookSignatureVerified: true,
+        });
+        if (!recordRes.success) {
+          throw new Error(`Inbound message audit write failed: ${recordRes.error}`);
+        }
+      }
+
+      const chatRef = db.collection('businesses').doc(businessId).collection('chats').doc(from);
+      const messagesCol = chatRef.collection('messages');
 
       // Resolve Customer Name
-      const custQuery = query(collection(firestore, 'businesses', businessId, 'customers'), where('phone', '>=', from.slice(-10)), limit(1));
-      const custSnap = await getDocs(custQuery);
-      const customer = custSnap.empty ? null : custSnap.docs[0].data();
+      const last10 = from.slice(-10);
+      let customerName = "Customer Node";
+      try {
+        const custSnap = await db
+          .collection('businesses')
+          .doc(businessId)
+          .collection('customers')
+          .where('phone', '==', last10)
+          .limit(1)
+          .get();
+        if (!custSnap.empty) {
+          customerName = custSnap.docs[0].data()?.name || customerName;
+        } else {
+          const directCust = await db
+            .collection('businesses')
+            .doc(businessId)
+            .collection('customers')
+            .doc(`c_${last10}`)
+            .get();
+          if (directCust.exists) {
+            customerName = directCust.data()?.name || customerName;
+          }
+        }
+      } catch (custErr) {
+        console.warn('Customer resolution notice:', custErr);
+      }
 
-      // Update Chat Root
-      await setDoc(chatRef, {
+      const serverNow = new Date().toISOString();
+
+      // Update Chat Root with atomic increment
+      await chatRef.set({
         id: from,
-        customerName: customer?.name || "Customer Node",
+        customerName,
         lastMessage: text || "Media Received",
-        lastMessageAt: serverTimestamp(),
-        lastInboundAt: serverTimestamp(),
-        unreadCount: increment(1),
-        updatedAt: serverTimestamp()
+        lastMessageAt: serverNow,
+        lastInboundAt: serverNow,
+        unreadCount: admin.firestore.FieldValue.increment(1),
+        updatedAt: serverNow,
       }, { merge: true });
 
       // Add to Message Thread
-      await addDoc(messagesRef, {
+      await messagesCol.add({
         wam_id: messageId,
         text: text || "Inbound Attachment",
         direction: 'inbound',
         type: 'text',
-        timestamp: serverTimestamp(),
+        timestamp: serverNow,
         status: 'read'
       });
 
@@ -245,8 +292,10 @@ export async function POST(request: Request) {
       const isOptOutKeyword = (COMPLIANCE_CONSTANTS.OPT_OUT_KEYWORDS as readonly string[]).includes(normalizedUpper);
 
       if (isOptOutKeyword) {
-        // Record consent withdrawal idempotently in tenant context
-        await recordInboundWhatsAppStop(businessId, from);
+        const stopRes = await recordInboundWhatsAppStop(businessId, from);
+        if (!stopRes.success) {
+          throw new Error(`Failed to record inbound STOP: ${stopRes.error}`);
+        }
 
         // Send clear opt-out confirmation if WhatsApp sending is enabled
         if (businessData.whatsappEnabled && config?.phoneId) {
@@ -260,12 +309,12 @@ export async function POST(request: Request) {
             );
 
             if (res.success) {
-              await addDoc(messagesRef, {
+              await messagesCol.add({
                 wam_id: res.data?.messages?.[0]?.id || `stop_reply_${Date.now()}`,
                 text: optOutConfirmation,
                 direction: 'outbound',
                 type: 'text',
-                timestamp: serverTimestamp(),
+                timestamp: serverNow,
                 status: 'sent',
                 isAutoReply: true
               });
@@ -280,13 +329,17 @@ export async function POST(request: Request) {
 
       // 6. Keyword Automation (Optional)
       if (businessData.whatsappEnabled && config?.isVerified) {
-        const kwQuery = query(collection(firestore, 'businesses', businessId, 'whatsappKeywords'), where('isEnabled', '==', true));
-        const kwSnap = await getDocs(kwQuery);
+        const kwSnap = await db
+          .collection('businesses')
+          .doc(businessId)
+          .collection('whatsappKeywords')
+          .where('isEnabled', '==', true)
+          .get();
         const keywords = kwSnap.docs.map(d => d.data());
 
         const lowercaseText = text.toLowerCase();
         const match = keywords.find(k => {
-          const kwList = k.keywords.toLowerCase().split(',').map((s: string) => s.trim()).filter(Boolean);
+          const kwList = String(k.keywords || '').toLowerCase().split(',').map((s: string) => s.trim()).filter(Boolean);
           return k.matchType === 'exact' ? kwList.includes(lowercaseText) : kwList.some((s: string) => lowercaseText.includes(s));
         });
 
@@ -299,12 +352,12 @@ export async function POST(request: Request) {
           );
 
           if (res.success) {
-            await addDoc(messagesRef, {
+            await messagesCol.add({
               wam_id: res.data?.messages?.[0]?.id || `auto_${Date.now()}`,
               text: match.template,
               direction: 'outbound',
               type: 'text',
-              timestamp: serverTimestamp(),
+              timestamp: serverNow,
               status: 'sent',
               isAutoReply: true
             });
@@ -314,8 +367,8 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({ status: 'node_processed' });
-  } catch (error) {
-    console.error('Critical Webhook Failure:', error);
-    return NextResponse.json({ status: 'error' }, { status: 500 });
+  } catch (error: any) {
+    console.error('Critical Webhook Database or Processing Failure:', error);
+    return NextResponse.json({ status: 'error', error: error?.message || 'Database operation failed' }, { status: 500 });
   }
 }

@@ -1,6 +1,7 @@
 import React from 'react';
 import { LegalPageLayout } from '@/components/legal/LegalPageLayout';
 import Link from 'next/link';
+import { GrievancePortal } from '@/components/compliance/GrievancePortal';
 
 export const metadata = {
   title: 'Grievance Redressal Mechanism | Biztrix by Skill Matrix',
@@ -26,6 +27,9 @@ export default function GrievancePage() {
       badge="Statutory & Governance · Skill Matrix"
       tableOfContents={grievanceSections}
     >
+      {/* Interactive Electronic Grievance Portal */}
+      <GrievancePortal />
+
       {/* 1. STATUTORY FRAMEWORK */}
       <section id="statutory-framework">
         <h2 className="text-xl font-bold text-slate-900 border-b border-slate-200 pb-3 mb-4">

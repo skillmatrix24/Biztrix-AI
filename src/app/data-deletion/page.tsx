@@ -1,6 +1,7 @@
 import React from 'react';
 import { LegalPageLayout } from '@/components/legal/LegalPageLayout';
 import Link from 'next/link';
+import { DataRightsPortal } from '@/components/compliance/DataRightsPortal';
 
 export const metadata = {
   title: 'Data Deletion & Account Closure Policy | Biztrix by Skill Matrix',
@@ -21,11 +22,14 @@ export default function DataDeletionPage() {
   return (
     <LegalPageLayout
       title="Data Deletion & Account Closure Policy"
-      subtitle="Operational procedures for account closure, data portability, and erasure under Meta Platform Developer Policies, current Indian data privacy norms, and forward-looking alignment with Section 12 of the DPDP Act 2023."
+      subtitle="Operational procedures for account closure, right to access information about personal data, and erasure under Meta Platform Developer Policies, current Indian data privacy norms, and forward-looking alignment with Section 11 and Section 12 of the DPDP Act 2023."
       lastUpdated="December 10, 2026"
       badge="Operational & Regulatory Safeguard · Skill Matrix"
       tableOfContents={deletionSections}
     >
+      {/* Interactive Data Rights & Privacy Desk */}
+      <DataRightsPortal />
+
       {/* 1. OVERVIEW */}
       <section id="overview">
         <h2 className="text-xl font-bold text-slate-900 border-b border-slate-200 pb-3 mb-4">
@@ -45,7 +49,7 @@ export default function DataDeletionPage() {
             <strong>Information Technology Act, 2000 &amp; SPDI Rules, 2011:</strong> Mandating lawful collection, purpose limitation, and secure disposal of digital personal information when no longer required.
           </li>
           <li>
-            <strong>Digital Personal Data Protection Act, 2023 (DPDP Act):</strong> Substantive provisions in Sections 3–17 (including Section 12 governing the Data Principal&rsquo;s statutory Right to Correction and Erasure) are scheduled for commencement on <strong>13 May 2027</strong>. In the interim, Skill Matrix honors account closure and data deletion requests contractually and operationally as described herein.
+            <strong>Digital Personal Data Protection Act, 2023 (DPDP Act):</strong> Substantive provisions in Sections 3–17 (including Section 11 governing the Right to access information about personal data and Section 12 governing the statutory Right to Correction and Erasure) are scheduled for phased commencement on <strong>13 May 2027</strong>. In the interim, Skill Matrix honors account closure, voluntary machine-readable data access exports, and data deletion requests contractually and operationally as described herein.
           </li>
         </ul>
       </section>
@@ -87,7 +91,7 @@ export default function DataDeletionPage() {
       {/* 3. MERCHANT CLOSURE */}
       <section id="merchant-closure">
         <h2 className="text-xl font-bold text-slate-900 border-b border-slate-200 pb-3 mb-4">
-          3. Merchant Workspace Closure Procedure &amp; Data Portability
+          3. Merchant Workspace Closure Procedure &amp; Data Access
         </h2>
         <p className="text-sm text-slate-700 leading-relaxed mb-3">
           If you are a subscribed business owner or agency administrator seeking to close your Biztrix business workspace and delete your organizational account:
@@ -95,8 +99,8 @@ export default function DataDeletionPage() {
 
         <div className="space-y-3 text-xs text-slate-700 mb-4">
           <div className="border border-slate-200 rounded p-3 bg-slate-50">
-            <span className="font-semibold text-slate-900 block mb-1">Step 1: Export Your Workspace Records (Data Portability)</span>
-            Before requesting closure, log into your Biztrix dashboard and export your customer contacts, invoice ledgers, product catalog, and quotation history via the standard CSV or PDF export tools. Once deletion is executed, tenant operational data is permanently unrecoverable.
+            <span className="font-semibold text-slate-900 block mb-1">Step 1: Export Your Workspace Records (Voluntary Data Access Feature)</span>
+            Before requesting closure, log into your Biztrix dashboard and export your customer contacts, invoice ledgers, product catalog, and quotation history via the standard CSV or PDF export tools. Please note that while Biztrix provides machine-readable export tooling for customer data access under Section 11 principles, this constitutes a voluntary platform feature rather than a generalized statutory data portability entitlement. Once deletion is executed, tenant operational data is permanently unrecoverable.
           </div>
           <div className="border border-slate-200 rounded p-3 bg-slate-50">
             <span className="font-semibold text-slate-900 block mb-1">Step 2: Terminate Active Subscriptions</span>
@@ -158,16 +162,16 @@ export default function DataDeletionPage() {
 
         <div className="space-y-3 text-xs text-slate-700 mb-4">
           <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-            <strong className="text-slate-900">Goods and Services Tax (GST) Accounting Records:</strong> Section 36 of the Central Goods and Services Tax Act, 2017 mandates that every registered taxable person maintain true and correct accounts and records for a period of <strong>72 months from the due date of furnishing the annual return</strong> for the relevant financial year.
+            <strong className="text-slate-900">Goods and Services Tax (GST) Accounting Records:</strong> Section 36 of the Central Goods and Services Tax Act, 2017 mandates that every registered taxable person maintain true and correct accounts and records for a period of <strong>72 months from the due date of furnishing the annual return (Section 44)</strong> for the relevant financial year. Furthermore, pursuant to the proviso to Section 36, where records are the subject of an appeal, revision, or other proceedings under Chapter XVIII or an investigation for an offence under Chapter XIX, they shall be retained for a period of one year after final disposal of such proceedings or investigation, or 72 months from the annual return due date, whichever is later.
             <p className="mt-1 text-slate-600">
-              <em>Scope of Retention:</em> This statutory exception applies strictly to B2B subscription tax invoices, credit notes, and payment ledgers generated for platform fees paid to Skill Matrix. It does <strong>not</strong> apply to general CRM leads, marketing prospect lists, or non-accounting customer contacts, which are permanently deleted upon workspace closure.
+              <em>Strict Scope of Retention:</em> This statutory exception applies strictly to books of account, B2B platform subscription tax invoices, credit notes, and payment vouchers. It does <strong>not</strong> apply to general CRM customer leads, marketing prospect lists, or non-accounting customer contacts, which are permanently purged upon workspace closure.
             </p>
           </div>
           <div className="p-3 bg-slate-50 border border-slate-200 rounded">
             <strong className="text-slate-900">Corporate &amp; Income Tax Books of Account:</strong> Section 128 of the Companies Act, 2013 and Section 44AA of the Income Tax Act, 1961 require preserving financial books of accounts, banking ledgers, and transaction vouchers for up to <strong>8 financial years</strong>.
           </div>
           <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-            <strong className="text-slate-900">Cybersecurity System Log Preservation:</strong> Separately, pursuant to CERT-In Direction No. 20(3)/2022-CERT-In under Section 70B of the Information Technology Act, 2000, ICT system logs, server authentication records, and network access logs must be maintained for a rolling period of <strong>180 days</strong>.
+            <strong className="text-slate-900">Cybersecurity ICT System Log Preservation:</strong> Separately, pursuant to CERT-In Direction No. 20(3)/2022-CERT-In under Section 70B of the Information Technology Act, 2000, ICT system logs, server authentication records, and network access logs must be maintained within the Indian jurisdiction for a rolling period of <strong>180 days</strong>. This requirement applies exclusively to technical network and infrastructure logs, and does not apply to consumer CRM profiles or personal data.
           </div>
         </div>
 
