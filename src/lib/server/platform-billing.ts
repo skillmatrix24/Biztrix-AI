@@ -51,10 +51,10 @@ export function isEntitled(sub: PlatformSubscription | null | undefined, now = D
   const end = Number(sub.currentPeriodEnd) || 0;
   switch (sub.status) {
     case 'trial':
-    case 'active':
     case 'grace':
     case 'cancelled': // cancelled at period end keeps access until then
       return end > now;
+    case 'active': // the renewal webhook can land a little after the period end
     case 'past_due':
       return end + PAST_DUE_GRACE_MS > now;
     default:
@@ -311,6 +311,45 @@ export async function applySubscriptionEvent(evt: RazorpaySubscriptionEvent): Pr
   if (notes.type !== 'platform_module' || !notes.businessId || !notes.moduleId) return false;
   const next = await updateModule(String(notes.businessId), String(notes.moduleId), (cur, now) => eventPatch(cur, evt, now));
   return next !== null;
+}
+
+// ---------- Expiry sweep ----------
+
+/** Statuses that can still grant access; every other status is already final. */
+const LIVE_STATUSES: PlatformSubStatus[] = ['trial', 'active', 'past_due', 'grace', 'cancelled'];
+
+export function sweepPatch(cur: PlatformSubscription | null, now: number): Partial<PlatformSubscription> | null {
+  if (!cur || !LIVE_STATUSES.includes(cur.status) || isEntitled(cur, now)) return null;
+  return { status: 'expired' };
+}
+
+/**
+ * Expires ended trials, grace periods and lapsed subscriptions, and drops them from activeAddonIds.
+ * Run by the scheduler (hourly), so a lost webhook never leaves a module on.
+ */
+export async function expireDue(now = Date.now()) {
+  const { db } = initializeAdmin();
+  // shortcut: 500 per run; only rows still inside the 3-day retry window are re-scanned, raise if that grows.
+  const snap = await db
+    .collectionGroup('platformSubscriptions')
+    .where('status', 'in', LIVE_STATUSES)
+    .where('currentPeriodEnd', '<', now)
+    .limit(500)
+    .get();
+  let expired = 0;
+  let failed = 0;
+  for (const d of snap.docs) {
+    const businessId = d.ref.parent.parent?.id;
+    if (!businessId) continue;
+    try {
+      const next = await updateModule(businessId, d.id, (cur, t) => sweepPatch(cur, t));
+      if (next?.status === 'expired') expired++;
+    } catch (err) {
+      failed++; // one broken tenant must not stop the rest
+      console.error('[billing/sweep]', businessId, d.id, err);
+    }
+  }
+  return { scanned: snap.size, expired, failed };
 }
 
 // ---------- Signatures ----------

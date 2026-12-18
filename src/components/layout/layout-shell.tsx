@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { DevelopmentBanner } from '@/components/layout/development-banner';
+import { BillingStatusBanner } from '@/components/billing/billing-status-banner';
 import { RoleSimulationBanner } from '@/components/layout/RoleSimulationBanner';
 import { isAuthPathname, isStandaloneFullPageRoute } from '@/lib/responsive-shell';
 import { useRoleAccess } from '@/hooks/use-role-access';
@@ -256,6 +257,7 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           </header>
           <main className="flex-1 px-3.5 py-4 sm:px-5 sm:py-5 md:p-6 lg:p-8 w-full max-w-[1600px] mx-auto overflow-x-hidden pb-28 md:pb-10">
             {business?.bannerConfig && <DevelopmentBanner config={business.bannerConfig} />}
+            <BillingStatusBanner businessId={businessId} />
             {isCurrentRouteDenied && currentRouteModule ? (
               <AccessDeniedCard
                 moduleName={currentRouteModule}

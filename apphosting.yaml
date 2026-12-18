@@ -38,3 +38,6 @@ env:
   # - variable: PLATFORM_RAZORPAY_WEBHOOK_SECRET
   #   secret: PLATFORM_RAZORPAY_WEBHOOK_SECRET
   #   availability: [RUNTIME]
+  # - variable: CRON_SECRET
+  #   secret: CRON_SECRET
+  #   availability: [RUNTIME]

@@ -6,11 +6,14 @@ import {
   isEntitled,
   quoteModule,
   rebuildAddonIds,
+  sweepPatch,
   trialPatch,
   type PlatformSubscription,
 } from '@/lib/server/platform-billing';
 import { POST as webhookPost } from '@/app/api/billing/webhook/route';
 import { POST as verifyPost } from '@/app/api/billing/verify/route';
+import { POST as sweepPost } from '@/app/api/billing/sweep/route';
+import { billingNotices } from '@/lib/platform-billing-notice';
 import {
   cancelModuleAction,
   createModuleSubscriptionAction,
@@ -107,4 +110,34 @@ test('billing actions refuse callers without an ID token', async () => {
     assert.equal(res.success, false);
     assert.equal((res as any).error, 'UNAUTHORIZED');
   }
+});
+
+test('sweep expires ended trials and lapsed subscriptions, keeps live ones', () => {
+  assert.deepEqual(sweepPatch(sub({ status: 'trial', currentPeriodEnd: NOW - 1 }), NOW), { status: 'expired' });
+  assert.deepEqual(sweepPatch(sub({ status: 'grace', currentPeriodEnd: NOW - DAY }), NOW), { status: 'expired' });
+  assert.equal(sweepPatch(sub({ status: 'trial', currentPeriodEnd: NOW + 60 * 60 * 1000 }), NOW), null);
+  // Renewal webhook may land late: active/past_due keep 3 days before the sweep cuts them.
+  assert.equal(sweepPatch(sub({ status: 'active', currentPeriodEnd: NOW - 2 * DAY }), NOW), null);
+  assert.deepEqual(sweepPatch(sub({ status: 'past_due', currentPeriodEnd: NOW - 4 * DAY }), NOW), { status: 'expired' });
+  assert.equal(sweepPatch(sub({ status: 'halted', currentPeriodEnd: 0 }), NOW), null, 'final states are left alone');
+});
+
+test('banner warns 3 days before a trial or grace ends, and on failed autopay', () => {
+  const notices = billingNotices([
+    { moduleId: 'a', status: 'trial', currentPeriodEnd: NOW + 2 * DAY },
+    { moduleId: 'b', status: 'trial', currentPeriodEnd: NOW + 5 * DAY },
+    { moduleId: 'c', status: 'grace', currentPeriodEnd: NOW + DAY },
+    { moduleId: 'd', status: 'past_due', currentPeriodEnd: NOW - DAY },
+    { moduleId: 'e', status: 'trial', currentPeriodEnd: NOW - 1 },
+    { moduleId: 'f', status: 'active', currentPeriodEnd: NOW + DAY },
+  ], NOW);
+  assert.deepEqual(notices.map((n) => `${n.moduleId}:${n.kind}`), ['d:payment_failed', 'c:grace_ending', 'a:trial_ending']);
+});
+
+test('sweep route needs the cron secret', async () => {
+  delete process.env.CRON_SECRET;
+  assert.equal((await sweepPost(new Request('http://x', { method: 'POST' }))).status, 503);
+  process.env.CRON_SECRET = 'cron123';
+  const wrong = await sweepPost(new Request('http://x', { method: 'POST', headers: { authorization: 'Bearer nope' } }));
+  assert.equal(wrong.status, 401);
 });
