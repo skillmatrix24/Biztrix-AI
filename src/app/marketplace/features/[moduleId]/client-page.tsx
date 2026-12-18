@@ -46,7 +46,6 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-  updateDocumentNonBlocking,
 } from "@/firebase";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,6 +68,10 @@ import {
   type MarketplaceBillingCycle,
 } from "@/lib/marketplace-catalog";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
+import { usePlatformSubscriptions } from "@/hooks/use-platform-subscriptions";
+import { ModuleBuyButtons } from "@/components/billing/module-buy-buttons";
+import { canStartTrial } from "@/lib/platform-billing-shared";
+import { buyModule, startModuleTrial, turnOffModule, type BillingResult } from "@/lib/platform-checkout";
 import { getModuleDetail } from "../../data";
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -132,6 +135,8 @@ export default function ModuleFeaturePage(props: { params: { moduleId: string } 
 
   const [billingCycle, setBillingCycle] = useState<MarketplaceBillingCycle>("monthly");
   const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [isBillingBusy, setIsBillingBusy] = useState(false);
+  const platformSubs = usePlatformSubscriptions(businessId);
   const [demoPhone, setDemoPhone] = useState("");
   const [demoNotes, setDemoNotes] = useState("");
 
@@ -177,39 +182,39 @@ export default function ModuleFeaturePage(props: { params: { moduleId: string } 
     ? calculateMarketplacePrice(suiteSummary.price, billingCycle, discountPercent)
     : null;
 
-  const handleActivate = () => {
-    if (!isSignedIn) {
-      toast({
-        title: "Sign in required",
-        description: "Please sign in to your business account to activate this suite.",
-      });
+  /** Runs a billing call with a busy flag and shows its result. The server checks owner/admin rights. */
+  const runBilling = async (call: () => Promise<BillingResult>, success: { title: string; description: string }) => {
+    if (!isSignedIn || !businessId) {
+      toast({ title: "Sign in required", description: "Please sign in to your business account to manage this suite." });
       return;
     }
-    if (!businessRef) return;
-    if (activeAddonIds.includes(moduleId)) return;
-
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: [...activeAddonIds, moduleId],
-      updatedAt: new Date().toISOString(),
-    });
-
-    toast({
-      title: `${detail?.title || "Suite"} Trial Started`,
-      description: "Your 14-day free trial is now unlocked in the sidebar.",
-    });
+    if (isBillingBusy) return;
+    setIsBillingBusy(true);
+    try {
+      const result = await call();
+      if (!result.ok) toast({ variant: "destructive", title: "Could not complete", description: result.error });
+      else toast(result.pending ? { title: "Payment received", description: "It unlocks once Razorpay confirms the autopay mandate." } : success);
+    } finally {
+      setIsBillingBusy(false);
+    }
   };
 
-  const handleDeactivate = () => {
-    if (!isSignedIn || !businessRef) return;
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: activeAddonIds.filter((id) => id !== moduleId),
-      updatedAt: new Date().toISOString(),
+  const name = detail?.title || "Suite";
+  const handleTrial = () =>
+    runBilling(() => startModuleTrial(businessId!, moduleId), {
+      title: `${name} trial started`,
+      description: `Your ${trialDays}-day free trial is now unlocked in the sidebar.`,
     });
-    toast({
-      title: `${detail?.title || "Suite"} Disabled`,
-      description: "Removed from your active plan. Your saved records remain intact.",
+  const handleBuy = () =>
+    runBilling(() => buyModule(businessId!, moduleId, billingCycle, { moduleName: name, email: user?.email, name: userProfile?.name }), {
+      title: `${name} subscribed`,
+      description: `Autopay is on (${billingCycle} billing). The suite is unlocked.`,
     });
-  };
+  const handleDeactivate = () =>
+    runBilling(() => turnOffModule(businessId!, moduleId), {
+      title: `${name} turned off`,
+      description: "Autopay is stopped. Paid access stays until the end of the paid period.",
+    });
 
   const handleSubmitDemo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -423,6 +428,7 @@ export default function ModuleFeaturePage(props: { params: { moduleId: string } 
                 <Button
                   type="button"
                   variant="outline"
+                  disabled={isBillingBusy}
                   onClick={handleDeactivate}
                   className="w-full h-10 rounded-xl text-xs font-semibold text-rose-600 border-rose-200 hover:bg-rose-50"
                 >
@@ -430,15 +436,13 @@ export default function ModuleFeaturePage(props: { params: { moduleId: string } 
                 </Button>
               </div>
             ) : (
-              <Button
-                type="button"
-                onClick={handleActivate}
-                className="w-full h-11 rounded-xl font-semibold text-sm"
-              >
-                {suiteSummary?.isTrialAvailable === false
-                  ? "Activate Now"
-                  : `Start ${trialDays}-Day Free Trial`}
-              </Button>
+              <ModuleBuyButtons
+                busy={isBillingBusy}
+                canTrial={canStartTrial(suiteSummary ?? {}, platformSubs[moduleId])}
+                trialDays={trialDays}
+                onTrial={handleTrial}
+                onBuy={handleBuy}
+              />
             )}
 
             <ul className="space-y-2.5 pt-2 border-t border-slate-100 text-xs text-slate-600">

@@ -47,3 +47,14 @@ export async function ownerSetModuleAction(idToken: string, businessId: string, 
     return { success: false as const, error: 'Could not update the module. Please try again.' };
   }
 }
+
+/** Platform owner only: move modules switched on before billing to a 14-day grace period. */
+export async function migrateLegacyModulesAction(idToken: string, dryRun = true) {
+  if (!(await verifyPlatformOwnerToken(idToken)).authorized) return { success: false as const, error: 'UNAUTHORIZED' };
+  try {
+    return { success: true as const, data: await billing.migrateLegacyModules(dryRun) };
+  } catch (err: any) {
+    console.error('[platform-billing migrate]', err);
+    return { success: false as const, error: 'Migration failed. Please try again.' };
+  }
+}

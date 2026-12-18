@@ -6,6 +6,7 @@ import {
   calculateMarketplacePrice,
   mergeMarketplaceCatalog,
   normalizeSystemLimits,
+  resolveModuleActivationStatus,
   type MarketplaceBillingCycle,
 } from '@/lib/marketplace-catalog';
 import { safeEqual } from '@/lib/server/razorpay-settlement';
@@ -396,6 +397,65 @@ export async function expireDue(now = Date.now()) {
     }
   }
   return { scanned: snap.size, expired, failed };
+}
+
+// ---------- One-time migration of pre-billing modules ----------
+
+export const LEGACY_GRACE_DAYS = 14;
+
+/**
+ * Modules a business has without a platform subscription: switched on for free before billing,
+ * or WhatsApp used through the old shortcuts (enabled flag / connected token) that no longer grant access.
+ */
+export function legacyModuleIds(
+  biz: Record<string, any>,
+  managedIds: Set<string>,
+  hasWhatsAppToken = false
+): string[] {
+  const ids = new Set<string>(Array.isArray(biz.activeAddonIds) ? biz.activeAddonIds : []);
+  const usedWhatsApp =
+    hasWhatsAppToken ||
+    biz.whatsappEnabled === true ||
+    biz.whatsappApiConfig?.isVerified === true ||
+    biz.whatsappApiConfig?.hasToken === true;
+  if (usedWhatsApp && !resolveModuleActivationStatus('feat_whatsapp', [...ids], []).isAvailable) ids.add('feat_whatsapp');
+  return [...ids].filter((id) => !managedIds.has(id));
+}
+
+/** Gives every legacy module 14 days of grace. Dry run only reports. Safe to run again. */
+export async function migrateLegacyModules(dryRun: boolean) {
+  const { db } = initializeAdmin();
+  const bizSnap = await db.collection('businesses').get();
+  const affected: Array<{ businessId: string; name: string; moduleIds: string[] }> = [];
+  let failed = 0;
+  for (const biz of bizSnap.docs) {
+    const [subsSnap, waSnap] = await Promise.all([
+      biz.ref.collection('platformSubscriptions').get(),
+      biz.ref.collection('privateConfig').doc('whatsapp').get(),
+    ]);
+    const managed = new Set(subsSnap.docs.map((d) => d.id));
+    const ids = legacyModuleIds(biz.data(), managed, Boolean(waSnap.data()?.accessToken));
+    if (ids.length === 0) continue;
+    affected.push({ businessId: biz.id, name: biz.data().name || '', moduleIds: ids });
+    if (dryRun) continue;
+    for (const id of ids) {
+      try {
+        await updateModule(biz.id, id, (cur, now) =>
+          cur ? null : { status: 'grace', currentPeriodEnd: now + LEGACY_GRACE_DAYS * DAY_MS }
+        );
+      } catch (err) {
+        failed++;
+        console.error('[billing/migrate]', biz.id, id, err);
+      }
+    }
+  }
+  return {
+    dryRun,
+    businesses: affected.length,
+    modules: affected.reduce((n, a) => n + a.moduleIds.length, 0),
+    failed,
+    affected: affected.slice(0, 200),
+  };
 }
 
 // ---------- Signatures ----------

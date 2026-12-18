@@ -1,5 +1,6 @@
 
 import { initializeAdmin } from '@/firebase/admin';
+import { resolveModuleActivationStatus } from '@/lib/marketplace-catalog';
 import { authenticateMerchantServer } from '@/firebase/server-auth';
 import { isPermissionDeniedError, restGetDoc } from '@/firebase/firestore-rest';
 import {
@@ -49,14 +50,9 @@ async function verifyEntitlement(businessId: string): Promise<{ isEntitled: bool
     // Prioritize privateConfig, fallback to legacy whatsappApiConfig without breaking existing unmigrated data
     const accessToken = (privateData?.accessToken as string) || (data?.whatsappApiConfig?.accessToken as string) || null;
 
-    // Entitled if addon is active, OR if business has verified/enabled WhatsApp or connected a token
-    const isEntitled = 
-      activeAddonIds.includes('feat_whatsapp') || 
-      activeAddonIds.includes('suite_growth') || 
-      data?.whatsappEnabled === true || 
-      data?.whatsappApiConfig?.isVerified === true || 
-      data?.whatsappApiConfig?.hasToken === true ||
-      Boolean(accessToken);
+    // Entitled only through billing: the WhatsApp add-on or any suite that includes it.
+    // (The old enabled/verified/token shortcuts were moved to 14-day grace by migrateLegacyModules.)
+    const isEntitled = resolveModuleActivationStatus('feat_whatsapp', activeAddonIds, []).isAvailable;
 
     return { isEntitled, accessToken };
   } catch (error) {

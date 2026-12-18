@@ -71,6 +71,7 @@ import { suggestUpsellModules } from "@/ai/flows/suggest-upsell-modules";
 import {
   executeComprehensiveMigrationAndPurgeAction,
 } from "@/app/actions/p0-migration";
+import { migrateLegacyModulesAction } from "@/app/actions/billing-actions";
 import { toast } from "@/hooks/use-toast";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 
@@ -133,6 +134,29 @@ export default function OwnerOverviewPage() {
   const [isMigrating, setIsMigrating] = useState(false);
   const [migrationReport, setMigrationReport] =
     useState<Awaited<ReturnType<typeof executeComprehensiveMigrationAndPurgeAction>> | null>(null);
+
+  const [graceReport, setGraceReport] =
+    useState<Extract<Awaited<ReturnType<typeof migrateLegacyModulesAction>>, { success: true }>["data"] | null>(null);
+  const [isGraceRunning, setIsGraceRunning] = useState(false);
+
+  /** Dry run first; the live run is only enabled after a preview. */
+  const handleGraceMigration = async (dryRun: boolean) => {
+    setIsGraceRunning(true);
+    try {
+      const res = await migrateLegacyModulesAction((await user?.getIdToken()) || "", dryRun);
+      if (!res.success) {
+        toast({ variant: "destructive", title: "Grace migration failed", description: res.error });
+        return;
+      }
+      setGraceReport(res.data);
+      toast({
+        title: dryRun ? "Preview ready" : "Grace period started",
+        description: `${res.data.modules} modules in ${res.data.businesses} businesses${dryRun ? " would get" : " now have"} 14 days to subscribe.${res.data.failed ? ` ${res.data.failed} failed, run again.` : ""}`,
+      });
+    } finally {
+      setIsGraceRunning(false);
+    }
+  };
 
   const stats = useMemo(() => {
     return {
@@ -403,6 +427,48 @@ export default function OwnerOverviewPage() {
                 <RefreshCcw className="h-4 w-4 mr-2" />
               )}
               Run Migration
+            </Button>
+          </div>
+        </div>
+      </SectionCard>
+
+      <SectionCard
+        title="Paid Module Billing Migration"
+        description="Modules switched on before platform billing (and WhatsApp used without the add-on) get 14 days to subscribe. Run once after deploying billing, before the locked Firestore rules."
+      >
+        <div className="space-y-4">
+          {graceReport && (
+            <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-sm space-y-2">
+              <p className="font-semibold text-slate-900">
+                {graceReport.dryRun ? "Preview: " : "Done: "}
+                {graceReport.modules} modules in {graceReport.businesses} businesses
+                {graceReport.failed ? ` · ${graceReport.failed} failed` : ""}
+              </p>
+              <ul className="text-xs text-slate-600 space-y-0.5 max-h-40 overflow-y-auto">
+                {graceReport.affected.map((a) => (
+                  <li key={a.businessId}>
+                    <span className="font-medium text-slate-800">{a.name || a.businessId}</span>: {a.moduleIds.join(", ")}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Button
+              variant="outline"
+              onClick={() => handleGraceMigration(true)}
+              disabled={isGraceRunning}
+              className="h-11 rounded-xl text-sm font-semibold"
+            >
+              {isGraceRunning && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+              Preview (dry run)
+            </Button>
+            <Button
+              onClick={() => handleGraceMigration(false)}
+              disabled={isGraceRunning || !graceReport?.dryRun || graceReport.modules === 0}
+              className="h-11 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
+            >
+              Start 14-Day Grace
             </Button>
           </div>
         </div>

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import {
   eventPatch,
   isEntitled,
+  legacyModuleIds,
   quoteModule,
   rebuildAddonIds,
   sweepPatch,
@@ -18,6 +19,7 @@ import {
   cancelModuleAction,
   createModuleSubscriptionAction,
   ownerSetModuleAction,
+  migrateLegacyModulesAction,
   startModuleTrialAction,
 } from '@/app/actions/billing-actions';
 import type { MarketplaceItem } from '@/app/marketplace/data';
@@ -153,4 +155,19 @@ test('UI helpers: trial button once, GST-inclusive charge, status line', () => {
   assert.match(moduleBillingLabel(sub({ status: 'active', cancelAtPeriodEnd: true }), NOW)!, /Cancelled/);
   assert.equal(moduleBillingLabel(sub({ status: 'trial', currentPeriodEnd: NOW - 1 }), NOW), null);
   assert.equal(moduleBillingLabel(undefined, NOW), null);
+});
+
+test('legacy migration: free modules and WhatsApp shortcuts get grace, managed ones are skipped', () => {
+  const managed = new Set(['feat_store']);
+  assert.deepEqual(legacyModuleIds({ activeAddonIds: ['feat_store', 'suite_loyalty'] }, managed), ['suite_loyalty']);
+  assert.deepEqual(legacyModuleIds({ whatsappEnabled: true }, new Set()), ['feat_whatsapp']);
+  assert.deepEqual(legacyModuleIds({}, new Set(), true), ['feat_whatsapp'], 'connected token alone counts');
+  // A suite that already includes WhatsApp needs no separate WhatsApp grace.
+  assert.deepEqual(legacyModuleIds({ activeAddonIds: ['suite_ecommerce'], whatsappEnabled: true }, new Set()), ['suite_ecommerce']);
+  assert.deepEqual(legacyModuleIds({ activeAddonIds: [] }, new Set()), []);
+});
+
+test('grace migration action is owner-only', async () => {
+  const res = await migrateLegacyModulesAction('', true);
+  assert.equal(res.success, false);
 });

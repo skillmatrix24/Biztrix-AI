@@ -374,3 +374,51 @@ test('10. [RUNTIME] Public projection (publicBusinesses) is readable by unauthen
     await deleteApp(app);
   }
 });
+
+async function expectDenied(op: Promise<unknown>, message: string) {
+  let denied = false;
+  try {
+    await op;
+  } catch (err: any) {
+    denied = err.code === 'permission-denied' || String(err.message).includes('Missing or insufficient permissions');
+  }
+  assert.equal(denied, true, message);
+}
+
+test('11. [RUNTIME] Billing fields are locked: admins cannot unlock modules or plans; new businesses start on trial', async () => {
+  const adminClient = await createAuthenticatedClient('client_test_11_admin', 'uid_admin_alpha');
+  const bizRef = doc(adminClient.db, 'businesses', 'biz_alpha');
+  try {
+    await expectDenied(updateDoc(bizRef, { activeAddonIds: ['suite_enterprise'] }), 'admin must not self-activate modules');
+    await expectDenied(updateDoc(bizRef, { status: 'pro' }), 'admin must not set pro status');
+    await expectDenied(updateDoc(bizRef, { trialEndDate: new Date(Date.now() + 365 * 86400000) }), 'admin must not extend trial');
+    await updateDoc(bizRef, { name: 'Alpha Enterprises Renamed' }); // ordinary settings still work
+
+    const trialEnd = new Date(Date.now() + 14 * 86400000);
+    await expectDenied(
+      setDoc(doc(adminClient.db, 'businesses', 'biz_new_pro'), { ownerId: 'uid_admin_alpha', status: 'pro', activeAddonIds: [] }),
+      'self-created business must not start as pro'
+    );
+    await expectDenied(
+      setDoc(doc(adminClient.db, 'businesses', 'biz_new_addons'), { ownerId: 'uid_admin_alpha', status: 'trial', activeAddonIds: ['suite_enterprise'] }),
+      'self-created business must not start with paid modules'
+    );
+    await setDoc(doc(adminClient.db, 'businesses', 'biz_new_trial'), {
+      ownerId: 'uid_admin_alpha',
+      status: 'trial',
+      trialEndDate: trialEnd,
+      activeAddonIds: [],
+    });
+
+    await expectDenied(
+      setDoc(doc(adminClient.db, 'businesses', 'biz_alpha', 'platformSubscriptions', 'feat_whatsapp'), {
+        status: 'active',
+        currentPeriodEnd: Date.now() + 365 * 86400000,
+      }),
+      'browser must not write platform subscriptions'
+    );
+    await getDocs(collection(adminClient.db, 'businesses', 'biz_alpha', 'platformSubscriptions')); // members may read
+  } finally {
+    await deleteApp(adminClient.app);
+  }
+});
