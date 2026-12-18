@@ -37,6 +37,7 @@ import { getCurrencySymbol } from "@/lib/utils";
 import Link from "next/link";
 import { toast } from "@/hooks/use-toast";
 import { listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 import { AnalyticsTab } from "./components/AnalyticsTab";
 import { PortalDesignerTab } from "./components/PortalDesignerTab";
@@ -102,11 +103,10 @@ export default function LoyaltyDashboardPage() {
 
   const syncTemplates = async () => {
     const waConfig = business?.whatsappApiConfig;
-    if (!waConfig?.wabaId || !waConfig?.accessToken) return;
+    if (!businessId || !waConfig?.wabaId) return;
     try {
-      const result = await listWhatsAppTemplates({
+      const result = await listWhatsAppTemplates(await getClientIdToken(), businessId, {
         wabaId: waConfig.wabaId,
-        accessToken: waConfig.accessToken,
       });
       if (result.success) {
         setMetaTemplates(result.templates?.filter((t: any) => t.status === "APPROVED") || []);

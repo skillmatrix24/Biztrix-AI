@@ -1,6 +1,7 @@
 "use server";
 
 import { initializeAdmin } from "@/firebase/admin";
+import { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS } from "@/firebase/server-auth";
 import {
   COMPLIANCE_CONSTANTS,
   GRIEVANCE_CATEGORIES,
@@ -143,9 +144,8 @@ async function authenticateCaller(idToken: string) {
   const { admin } = initializeAdmin();
   const decoded = await admin.auth().verifyIdToken(idToken);
   const isPlatformOwner =
-    decoded.email === "skillmatrix24@gmail.com" ||
-    decoded.email === "gw7infra@gmail.com" ||
-    decoded.uid === "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2";
+    (decoded.email_verified === true && PLATFORM_OWNER_EMAILS.includes(String(decoded.email || "").toLowerCase())) ||
+    PLATFORM_OWNER_UIDS.includes(decoded.uid);
 
   return {
     uid: decoded.uid,

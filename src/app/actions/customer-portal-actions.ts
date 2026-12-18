@@ -28,10 +28,12 @@ export async function resolvePortalCustomerBusinessAction(input: {
     const { admin, db } = initializeAdmin();
     const decoded = await admin.auth().verifyIdToken(idToken);
 
+    // An unverified email is just a string the user typed; never treat it as identity.
+    const verifiedEmail = decoded.email_verified && decoded.email ? decoded.email.toLowerCase() : '';
     const rawPhone = decoded.phone_number || '';
     const cleanPhone = rawPhone.replace(/^\+91/, '').trim();
 
-    if (!cleanPhone && !decoded.email) {
+    if (!cleanPhone && !verifiedEmail) {
       return { success: false, error: 'NO_VERIFIED_PHONE_OR_EMAIL' };
     }
 
@@ -45,7 +47,7 @@ export async function resolvePortalCustomerBusinessAction(input: {
         if (cleanPhone) custSnap = await custCol.where('phone', '==', `+91${cleanPhone}`).limit(1).get();
       }
       if (!custSnap || custSnap.empty) {
-        if (decoded.email) custSnap = await custCol.where('email', '==', decoded.email.toLowerCase()).limit(1).get();
+        if (verifiedEmail) custSnap = await custCol.where('email', '==', verifiedEmail).limit(1).get();
       }
 
       if (custSnap && !custSnap.empty) {
@@ -77,8 +79,8 @@ export async function resolvePortalCustomerBusinessAction(input: {
       }
     }
 
-    if (decoded.email) {
-      const cgSnap = await db.collectionGroup('customers').where('email', '==', decoded.email.toLowerCase()).limit(1).get();
+    if (verifiedEmail) {
+      const cgSnap = await db.collectionGroup('customers').where('email', '==', verifiedEmail).limit(1).get();
       if (!cgSnap.empty) {
         const doc = cgSnap.docs[0];
         const parentBizId = doc.ref.parent.parent?.id;

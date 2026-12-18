@@ -6,7 +6,7 @@ import { initializeAdmin } from '@/firebase/admin';
 import {
   sendMemberVerificationOtpAction,
   verifyMemberVerificationOtpAction,
-} from '@/app/actions/whatsapp-actions';
+} from '@/lib/server/whatsapp-core';
 import {
   evaluateRateLimit,
   verifyOtpDispatchAllowed,

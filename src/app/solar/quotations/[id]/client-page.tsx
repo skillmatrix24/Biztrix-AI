@@ -51,6 +51,7 @@ import { cn, getCurrencySymbol } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 const STATUS_CONFIG: Record<string, { label: string; className: string }> = {
   draft: { label: "Draft", className: "bg-slate-100 text-slate-700 border-slate-200" },
@@ -151,7 +152,7 @@ export default function SolarQuotationDetailPage(props: { params: { id: string }
         },
       ];
 
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
         targetPhone,

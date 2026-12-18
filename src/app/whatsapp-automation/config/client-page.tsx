@@ -36,6 +36,7 @@ import { doc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { sendWhatsAppTemplate, listWhatsAppTemplates, saveWhatsAppConfigAction } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 const LANGUAGES = [
   { id: "en_IN", label: "English (India)" },
@@ -94,7 +95,7 @@ export default function WhatsAppConfigPage() {
   const syncTemplates = async () => {
     if (!waConfig?.wabaId || !businessId) return;
     try {
-      const result = await listWhatsAppTemplates({
+      const result = await listWhatsAppTemplates(await getClientIdToken(), {
         businessId,
         wabaId: waConfig.wabaId,
       });
@@ -213,7 +214,7 @@ export default function WhatsAppConfigPage() {
         }
       }
 
-      await sendWhatsAppTemplate(
+      await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId },
         testPhone,

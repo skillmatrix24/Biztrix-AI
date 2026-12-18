@@ -66,6 +66,7 @@ import {
 import { collection, doc, serverTimestamp, query, orderBy, writeBatch } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { listWhatsAppTemplates, sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import { recordWhatsAppConsentEventAction } from "@/app/actions/consent-actions";
 import { COMPLIANCE_CONSTANTS } from "@/lib/compliance-constants";
 import { Users, Send } from "lucide-react";
@@ -323,7 +324,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
     if (templates.length === 0) {
       setIsTemplateLoading(true);
       try {
-        const res = await listWhatsAppTemplates(businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
+        const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
         if (res.success) setTemplates(res.templates || []);
       } finally {
         setIsTemplateLoading(false);
@@ -369,7 +370,7 @@ export function ContactRegistry({ contacts = [], businessId, business }: any) {
           ];
 
           try {
-            const res = await sendWhatsAppTemplate(
+            const res = await sendWhatsAppTemplate(await getClientIdToken(), 
               businessId,
               { phoneId: waConfig.phoneId, category: isMarketing ? "MARKETING" : "UTILITY" },
               targetPhone,

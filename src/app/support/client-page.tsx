@@ -442,9 +442,9 @@ export default function CustomerCareClientPage() {
       <PageHeader
         title="Customer Care & Support Operations"
         description="Internal portal for authorized Support Team members only: page-wise interactive frontend guide, troubleshooting SOPs, live ticket queue, aur customer 360 lookup."
-        badgeText="Support Team Only (Internal)"
-        badgeIcon={Lock}
-        action={
+        breadcrumb="Support Team Only (Internal)"
+        icon={Lock}
+        actions={
           <div className="flex items-center gap-2 flex-wrap">
             <Button
               type="button"
@@ -484,32 +484,28 @@ export default function CustomerCareClientPage() {
       {/* KPI Stats Row */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <KpiStatCard
-          title="System Page Guides"
+          label="System Page Guides"
           value={stats.totalGuides}
           icon={Globe}
-          change="100% Core Coverage"
-          trend="neutral"
+          subtext="100% Core Coverage"
         />
         <KpiStatCard
-          title="Troubleshooting SOPs"
+          label="Troubleshooting SOPs"
           value={stats.totalIssues}
           icon={CheckCircle2}
-          change="Instant Canned Fixes"
-          trend="up"
+          subtext="Instant Canned Fixes"
         />
         <KpiStatCard
-          title="Open Customer Tickets"
+          label="Open Customer Tickets"
           value={stats.openTickets}
           icon={Clock}
-          change={stats.openTickets > 0 ? "Requires Agent Attention" : "All Clear"}
-          trend={stats.openTickets > 0 ? "down" : "up"}
+          subtext={stats.openTickets > 0 ? "Requires Agent Attention" : "All Clear"}
         />
         <KpiStatCard
-          title="Resolution Rate"
+          label="Resolution Rate"
           value={`${stats.resolutionRate}%`}
           icon={ShieldCheck}
-          change={`${stats.resolvedTickets} tickets solved`}
-          trend="up"
+          subtext={`${stats.resolvedTickets} tickets solved`}
         />
       </div>
 

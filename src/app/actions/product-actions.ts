@@ -1,5 +1,6 @@
 "use server";
 
+import { authenticateMerchantServer } from '@/firebase/server-auth';
 import { initializeAdmin } from "@/firebase/admin";
 import {
   isPermissionDeniedError,
@@ -38,70 +39,16 @@ interface AuthTenantResult {
  * Verifies tenant ownership and role permissions server-side.
  */
 async function authenticateMerchant(
-  userId: string,
+  userId: string | undefined,
   requestedBusinessId: string,
   idToken?: string,
   allowedRoles: string[] = ['owner', 'admin', 'manager', 'staff']
 ): Promise<AuthTenantResult> {
-  const { admin, db } = initializeAdmin();
-
-  if (!userId || !requestedBusinessId) {
+  if (!requestedBusinessId) {
     return { authorized: false, error: "MISSING_AUTHENTICATION_CONTEXT" };
   }
-
-  // 1. Verify Firebase Auth Token if provided
-  let verifiedUid = userId;
-  if (idToken) {
-    try {
-      const decoded = await admin.auth().verifyIdToken(idToken);
-      if (decoded.uid !== userId) {
-        return { authorized: false, error: "TOKEN_UID_MISMATCH" };
-      }
-      verifiedUid = decoded.uid;
-    } catch (e: any) {
-      return { authorized: false, error: `INVALID_AUTH_TOKEN: ${e.message}` };
-    }
-  }
-
-  // 2. Fetch User Profile to confirm business mapping & role
-  let userData: Record<string, any> | undefined;
-  let useRestFallback = false;
-
-  try {
-    const userSnap = await db.doc(`users/${verifiedUid}`).get();
-    if (!userSnap.exists) {
-      return { authorized: false, error: "USER_PROFILE_NOT_FOUND" };
-    }
-    userData = userSnap.data();
-  } catch (err: any) {
-    if (isPermissionDeniedError(err)) {
-      try {
-        const restSnap = await restGetDoc(`users/${verifiedUid}`, idToken);
-        if (!restSnap.exists) {
-          return { authorized: false, error: "USER_PROFILE_NOT_FOUND" };
-        }
-        userData = restSnap.data();
-        useRestFallback = true;
-      } catch (restErr: any) {
-        return { authorized: false, error: `FIRESTORE_ACCESS_ERROR: ${restErr.message}` };
-      }
-    } else {
-      return { authorized: false, error: `FIRESTORE_ACCESS_ERROR: ${err.message}` };
-    }
-  }
-
-  const userBusinessId = userData?.businessId || userData?.tenantId;
-
-  if (userBusinessId !== requestedBusinessId) {
-    return { authorized: false, error: "TENANT_MISMATCH_SECURITY_VIOLATION" };
-  }
-
-  const role = String(userData?.role || 'staff').toLowerCase();
-  if (!allowedRoles.includes(role)) {
-    return { authorized: false, error: "INSUFFICIENT_ROLE_PERMISSIONS" };
-  }
-
-  return { authorized: true, uid: verifiedUid, businessId: userBusinessId, role, useRestFallback };
+  // Always require a verified ID token: a bare client-supplied userId proves nothing.
+  return authenticateMerchantServer({ userId: userId || undefined, requestedBusinessId, idToken, allowedRoles });
 }
 
 export interface CreateProductInput {
@@ -941,6 +888,8 @@ export async function fetchStockHistory(input: {
   idToken?: string;
 }) {
   try {
+    const auth = await authenticateMerchant(undefined, input.businessId, input.idToken);
+    if (!auth.authorized) return { success: false, history: [], error: "UNAUTHORIZED" };
     const { db } = initializeAdmin();
     const count = Math.min(100, Math.max(1, input.limitCount || 30));
 

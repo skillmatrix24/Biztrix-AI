@@ -41,15 +41,15 @@ export async function saveGeneralBusinessSettingsAction(input: {
 
   const auth = await authenticateMerchantServer({
     idToken: input.idToken,
-    requiredBusinessId: input.businessId,
+    requestedBusinessId: input.businessId,
     allowedRoles: ["owner", "admin"],
   });
 
-  if (!auth.authenticated || !auth.context) {
+  if (!auth.authorized || !auth.businessId) {
     return { success: false, message: auth.error || "Unauthorized request." };
   }
 
-  const { businessId } = auth.context;
+  const businessId = auth.businessId;
   const { db } = initializeAdmin();
 
   const safeUpdates: Record<string, any> = {
@@ -108,15 +108,15 @@ export async function syncBusinessPublicProjectionAction(input: {
 
   const auth = await authenticateMerchantServer({
     idToken: input.idToken,
-    requiredBusinessId: input.businessId,
+    requestedBusinessId: input.businessId,
     allowedRoles: ["owner", "admin", "manager"],
   });
 
-  if (!auth.authenticated || !auth.context) {
+  if (!auth.authorized || !auth.businessId) {
     return { success: false, message: auth.error || "Unauthorized" };
   }
 
-  const syncRes = await syncPublicBusinessProjection(auth.context.businessId);
+  const syncRes = await syncPublicBusinessProjection(auth.businessId);
   return {
     success: syncRes.success,
     message: syncRes.success ? "Public projection synchronized." : syncRes.error,

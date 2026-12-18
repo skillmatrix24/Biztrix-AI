@@ -2,11 +2,13 @@
 
 import crypto from "crypto";
 import { initializeAdmin } from "@/firebase/admin";
+import { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS } from "@/firebase/server-auth";
 import {
   COMPLIANCE_CONSTANTS,
   type ConsentVerificationLevel,
   isAffirmativeWhatsAppOptInText,
 } from "@/lib/compliance-constants";
+import { buildInboundMessageDocId } from "@/lib/server/whatsapp-inbound";
 
 export type ConsentEvidenceType = "inbound_optin_msg_id" | "otp_verification_ref" | "paper_form_ref";
 
@@ -57,39 +59,6 @@ export interface ConsentAuditRecord {
   createdAt: string;
 }
 
-export interface AuthenticatedInboundMessageInput {
-  businessId: string;
-  businessPhoneNumberId: string;
-  wamId: string;
-  fromPhone: string;
-  text: string;
-  messageType?: string;
-  webhookSignatureVerified: boolean;
-}
-
-export interface AuthenticatedInboundMessageRecord {
-  id: string;
-  wamId: string;
-  businessId: string;
-  businessPhoneNumberId: string;
-  fromPhone: string;
-  fromLast10: string;
-  text: string;
-  messageType: string;
-  webhookSignatureVerified: true;
-  isOptInAffirmative: boolean;
-  isOptOutKeyword: boolean;
-  receivedAt: string;
-}
-
-/**
- * Deterministic, privacy-preserving Firestore document ID for an inbound WhatsApp message.
- * Hashing prevents leaking phone numbers embedded in Meta wamid strings and avoids '/' path issues.
- */
-function buildInboundMessageDocId(wamId: string): string {
-  const digest = crypto.createHash("sha256").update(wamId.trim(), "utf8").digest("hex").slice(0, 32);
-  return `inmsg_${digest}`;
-}
 
 /**
  * Helper to authenticate caller token via Firebase Admin
@@ -104,9 +73,8 @@ async function authenticateCaller(idToken: string) {
     uid: decoded.uid,
     email: decoded.email || "",
     isPlatformOwner:
-      decoded.email === "skillmatrix24@gmail.com" ||
-      decoded.email === "gw7infra@gmail.com" ||
-      decoded.uid === "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2",
+      (decoded.email_verified === true && PLATFORM_OWNER_EMAILS.includes(String(decoded.email || "").toLowerCase())) ||
+      PLATFORM_OWNER_UIDS.includes(decoded.uid),
   };
 }
 
@@ -152,80 +120,6 @@ async function verifyTenantAccess(db: any, uid: string, isPlatformOwner: boolean
   return { isAllowed: false, role: "none" };
 }
 
-/**
- * Server-only helper invoked by the Meta-HMAC-authenticated WhatsApp Webhook
- * to persist an authoritative, tenant-scoped inbound message record.
- * Client writes to `whatsappInboundMessages` are blocked by Firestore security rules.
- */
-export async function recordAuthenticatedInboundWhatsAppMessage(
-  input: AuthenticatedInboundMessageInput
-): Promise<{
-  success: boolean;
-  code?: string;
-  error?: string;
-  docId?: string;
-  isOptInAffirmative?: boolean;
-}> {
-  // Fail closed: never persist unverified webhook messages
-  if (input?.webhookSignatureVerified !== true) {
-    return {
-      success: false,
-      code: "WEBHOOK_SIGNATURE_NOT_VERIFIED",
-      error: "Inbound message cannot be persisted without verified Meta POST HMAC signature.",
-    };
-  }
-
-  const businessId = String(input.businessId || "").trim();
-  const businessPhoneNumberId = String(input.businessPhoneNumberId || "").trim();
-  const wamId = String(input.wamId || "").trim();
-  const cleanPhone = String(input.fromPhone || "").replace(/\D/g, "");
-  const fromLast10 = cleanPhone.slice(-10);
-
-  if (!businessId || !businessPhoneNumberId || !wamId || !fromLast10) {
-    return {
-      success: false,
-      code: "INVALID_INBOUND_MESSAGE_DATA",
-      error: "Missing required tenant, WhatsApp phone_number_id, message ID, or sender phone.",
-    };
-  }
-
-  const cleanText = String(input.text || "").trim();
-  const normalizedUpper = cleanText.toUpperCase().trim();
-  const isOptOutKeyword = (COMPLIANCE_CONSTANTS.OPT_OUT_KEYWORDS as readonly string[]).includes(normalizedUpper);
-  const isOptInAffirmative = !isOptOutKeyword && isAffirmativeWhatsAppOptInText(cleanText);
-
-  const { db } = initializeAdmin();
-  const docId = buildInboundMessageDocId(wamId);
-  const serverNow = new Date().toISOString();
-
-  const record: AuthenticatedInboundMessageRecord = {
-    id: docId,
-    wamId,
-    businessId,
-    businessPhoneNumberId,
-    fromPhone: cleanPhone,
-    fromLast10,
-    text: cleanText.slice(0, 500),
-    messageType: String(input.messageType || "text").trim() || "text",
-    webhookSignatureVerified: true,
-    isOptInAffirmative,
-    isOptOutKeyword,
-    receivedAt: serverNow,
-  };
-
-  await db
-    .collection("businesses")
-    .doc(businessId)
-    .collection("whatsappInboundMessages")
-    .doc(docId)
-    .set(record, { merge: false });
-
-  return {
-    success: true,
-    docId,
-    isOptInAffirmative,
-  };
-}
 
 /**
  * Record Platform Terms & Conditions Acceptance and Privacy Notice Acknowledgement
@@ -671,85 +565,6 @@ export async function recordWhatsAppConsentEventAction(input: WhatsAppConsentInp
   }
 }
 
-/**
- * Server-only helper invoked by WhatsApp Webhook to process inbound STOP / opt-out
- * Generates privacy-preserving non-PII audit IDs (cr_${uuid})
- */
-export async function recordInboundWhatsAppStop(businessId: string, fromPhone: string) {
-  if (!businessId || !fromPhone) {
-    return { success: false, error: "Missing businessId or phone" };
-  }
-
-  const { db } = initializeAdmin();
-  const cleanPhone = String(fromPhone).replace(/\D/g, "");
-  const last10 = cleanPhone.slice(-10);
-  const serverNow = new Date().toISOString();
-
-  // 1. Update customer doc
-  const customerDocId = `c_${last10}`;
-  const custRef = db.collection("businesses").doc(businessId).collection("customers").doc(customerDocId);
-  const custSnap = await custRef.get();
-
-  const wasAlreadyOptedOut = custSnap.exists && custSnap.data()?.whatsappOptIn === false;
-
-  const optOutFields = {
-    whatsappOptIn: false,
-    whatsappConsentStatus: "opted_out",
-    whatsappConsentVerificationLevel: COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE,
-    whatsappConsentDigitallyVerified: false,
-    whatsappConsentTimestamp: serverNow,
-    whatsappConsentSource: "whatsapp_inbound_stop",
-    whatsappConsentTextVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-    updatedAt: serverNow,
-  };
-
-  await custRef.set(optOutFields, { merge: true });
-
-  // 2. Update globalContacts
-  const contactRef = db.collection("businesses").doc(businessId).collection("globalContacts").doc(last10);
-  await contactRef.set(
-    {
-      phone: last10,
-      ...optOutFields,
-    },
-    { merge: true }
-  );
-
-  // 3. Privacy-preserving non-PII audit record ID
-  const auditRecordId = `cr_${crypto.randomUUID()}`;
-
-  // Append-only audit record
-  const auditRecord: ConsentAuditRecord = {
-    id: auditRecordId,
-    businessId,
-    targetId: customerDocId,
-    phone: last10,
-    purpose: COMPLIANCE_CONSTANTS.PURPOSES.WHATSAPP_MARKETING,
-    actionType: "withdrawn",
-    status: "opted_out",
-    policyVersion: COMPLIANCE_CONSTANTS.TERMS_VERSION,
-    source: "whatsapp_inbound_stop",
-    actorId: "customer_inbound_webhook",
-    actorRole: "customer",
-    verificationLevel: COMPLIANCE_CONSTANTS.VERIFICATION_LEVELS.NONE,
-    digitallyVerified: false,
-    createdAt: serverNow,
-  };
-
-  await db
-    .collection("businesses")
-    .doc(businessId)
-    .collection("consentRecords")
-    .doc(auditRecord.id)
-    .set(auditRecord);
-
-  return {
-    success: true,
-    wasAlreadyOptedOut,
-    auditId: auditRecord.id,
-    phone: last10,
-  };
-}
 
 /**
  * Fetch tenant consent audit trail (Protected to Business Admins & Platform Owner)

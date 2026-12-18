@@ -12,17 +12,15 @@ import {
 import {
   recordTermsAcceptanceAction,
   recordWhatsAppConsentEventAction,
-  recordInboundWhatsAppStop,
-  recordAuthenticatedInboundWhatsAppMessage,
   getConsentAuditHistoryAction,
 } from '@/app/actions/consent-actions';
 import {
   verifyRecipientMarketingConsent,
   sendWhatsAppTemplate,
   resolveTemplateClassification,
-} from '@/app/actions/whatsapp-actions';
+} from '@/lib/server/whatsapp-core';
+import { verifyMetaSignature, recordInboundWhatsAppStop, recordAuthenticatedInboundWhatsAppMessage } from '@/lib/server/whatsapp-inbound';
 import {
-  verifyMetaSignature,
   GET as whatsAppGetHandler,
   POST as whatsAppPostHandler,
 } from '@/app/api/webhook/whatsapp/route';

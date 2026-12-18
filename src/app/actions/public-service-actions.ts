@@ -14,6 +14,8 @@ const duplicateSubmissionMap = new Map<string, number>();
 const verificationAttemptsMap = new Map<string, { count: number; lockoutUntil: number }>();
 
 export async function resetRateLimitStateForTesting(): Promise<void> {
+  // Server actions are public endpoints: never let a browser wipe production rate limits.
+  if (process.env.NODE_ENV === 'production') return;
   rateLimitMap.clear();
   duplicateSubmissionMap.clear();
   verificationAttemptsMap.clear();
@@ -663,7 +665,7 @@ export async function getVerifiedFeedbackTrackingAction(input: {
     const { admin, db } = initializeAdmin();
     const decoded = await admin.auth().verifyIdToken(input.idToken, true);
     const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
-    const tokenEmail = (decoded.email || "").toLowerCase().trim();
+    const tokenEmail = decoded.email_verified ? (decoded.email || "").toLowerCase().trim() : "";
     const tokenUid = decoded.uid;
 
     if (!tokenPhone && !tokenEmail && !tokenUid) {
@@ -750,7 +752,7 @@ export async function submitFeedbackCustomerReplyAction(input: {
     const { admin, db } = initializeAdmin();
     const decoded = await admin.auth().verifyIdToken(input.idToken, true);
     const tokenPhone = (decoded.phone_number || "").replace(/\D/g, "").slice(-10);
-    const tokenEmail = (decoded.email || "").toLowerCase().trim();
+    const tokenEmail = decoded.email_verified ? (decoded.email || "").toLowerCase().trim() : "";
     const tokenUid = decoded.uid;
 
     const docRef = db.collection("businesses").doc(cleanBizId).collection("feedback").doc(cleanFeedbackId);

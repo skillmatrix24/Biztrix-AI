@@ -25,6 +25,7 @@ import {
   createWhatsAppTemplate,
   deleteWhatsAppTemplate,
 } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 export default function WhatsAppTemplatesPage() {
   const firestore = useFirestore();
@@ -69,7 +70,7 @@ export default function WhatsAppTemplatesPage() {
     if (!waConfig?.wabaId || !businessId) return;
     setIsLoading(true);
     try {
-      const result = await listWhatsAppTemplates(businessId, {
+      const result = await listWhatsAppTemplates(await getClientIdToken(), businessId, {
         wabaId: waConfig.wabaId,
       });
       if (result.success) setTemplates(result.templates || []);
@@ -172,7 +173,7 @@ export default function WhatsAppTemplatesPage() {
         }
       }
 
-      const result = await createWhatsAppTemplate(
+      const result = await createWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { wabaId: waConfig.wabaId },
         {
@@ -211,7 +212,7 @@ export default function WhatsAppTemplatesPage() {
 
   const handleDeleteTemplateAction = async (n: string) => {
     if (!businessId || !waConfig) return;
-    const res = await deleteWhatsAppTemplate(
+    const res = await deleteWhatsAppTemplate(await getClientIdToken(), 
       businessId,
       { wabaId: waConfig.wabaId },
       n

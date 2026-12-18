@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import { useFirestore } from "@/firebase";
 import { sendWhatsAppText } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import {
   buildWhatsAppChatLink,
   buildWhatsAppInvoiceMessage,
@@ -101,7 +102,7 @@ export function WhatsAppShareModal({
 
     setIsSendingApi(true);
     try {
-      await sendWhatsAppText(
+      await sendWhatsAppText(await getClientIdToken(), 
         businessId,
         { phoneId: business.whatsappApiConfig.phoneId },
         normalizedPhone,

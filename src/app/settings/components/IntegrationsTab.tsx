@@ -42,6 +42,7 @@ import { updateDocumentNonBlocking, useUser } from "@/firebase";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { sendTestWhatsAppMessage, listWhatsAppTemplates, saveWhatsAppConfigAction } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import Link from "next/link";
 
 const LANGUAGES = [
@@ -159,7 +160,7 @@ export function IntegrationsTab({ businessId, business, businessRef, isAdmin, is
     setIsTesting(true);
     try {
       // Hardened: Server action handles credential resolution internally
-      await sendTestWhatsAppMessage(businessId, { phoneId: waConfig.phoneId }, testPhone);
+      await sendTestWhatsAppMessage(await getClientIdToken(), businessId, { phoneId: waConfig.phoneId }, testPhone);
       toast({ title: "Test Payload Delivered" });
       setTestPhone("");
     } catch (error: any) {

@@ -116,6 +116,7 @@ import {
   verifyMemberVerificationOtpAction,
   issueMembershipCardAction,
 } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import { calculateGST } from "@/lib/mock-db";
 
 const TIERS_LIST = ["Silver", "Gold", "Platinum", "VIP", "Elite", "Legend"];
@@ -640,7 +641,7 @@ export default function MembershipsPage() {
             },
           ];
 
-          sendWhatsAppTemplate(
+          sendWhatsAppTemplate(await getClientIdToken(), 
             businessId,
             { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
             targetPhone,
@@ -673,7 +674,7 @@ export default function MembershipsPage() {
         ];
 
         try {
-          await sendWhatsAppTemplate(
+          await sendWhatsAppTemplate(await getClientIdToken(), 
             businessId,
             { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
             targetPhone,

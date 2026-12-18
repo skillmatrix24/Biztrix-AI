@@ -65,6 +65,7 @@ import {
   deletePlatformWhatsAppTemplate,
   sendWhatsAppTemplate,
 } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 const STAGE_META: Array<{
   stage: NotificationStage;
@@ -230,7 +231,7 @@ export function MetaTemplateAutomationManager({
     }
 
     setIsVerifying(true);
-    const res = await verifyPlatformWhatsAppConnection({
+    const res = await verifyPlatformWhatsAppConnection(await getClientIdToken(), {
       phoneId: config.phoneId,
       wabaId: config.wabaId,
       accessToken: config.accessToken,
@@ -270,7 +271,7 @@ export function MetaTemplateAutomationManager({
       return;
     }
     setIsSyncingTemplates(true);
-    const res = await listWhatsAppTemplates({
+    const res = await listWhatsAppTemplates(await getClientIdToken(), {
       wabaId: config.wabaId,
       accessToken: config.accessToken,
     });
@@ -351,7 +352,7 @@ export function MetaTemplateAutomationManager({
     }
 
     setIsCreatingTemplate(true);
-    const res = await createPlatformWhatsAppTemplate(
+    const res = await createPlatformWhatsAppTemplate(await getClientIdToken(), 
       { wabaId: config.wabaId, accessToken: config.accessToken },
       {
         name: cleanName,
@@ -380,7 +381,7 @@ export function MetaTemplateAutomationManager({
 
   const handleDeleteTemplate = async (templateName: string) => {
     setDeletingTemplateName(templateName);
-    const res = await deletePlatformWhatsAppTemplate(
+    const res = await deletePlatformWhatsAppTemplate(await getClientIdToken(), 
       { wabaId: config.wabaId, accessToken: config.accessToken },
       templateName
     );
@@ -481,7 +482,7 @@ export function MetaTemplateAutomationManager({
     });
 
     setIsSendingTest(true);
-    const res = await sendWhatsAppTemplate(
+    const res = await sendWhatsAppTemplate(await getClientIdToken(), 
       { phoneId: config.phoneId, accessToken: config.accessToken },
       cleanPhone,
       mapping.templateName.trim(),
@@ -530,7 +531,7 @@ export function MetaTemplateAutomationManager({
       const c = candidates[i];
       setBatchProgressText(`Sending ${i + 1} / ${candidates.length}: ${c.businessName} (${c.templateName})...`);
 
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         { phoneId: config.phoneId, accessToken: config.accessToken },
         c.phone,
         c.templateName,

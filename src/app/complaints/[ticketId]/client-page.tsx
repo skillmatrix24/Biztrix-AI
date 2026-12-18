@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import { PageHeader, SectionCard } from "@/components/ui/editorial";
 
 const PRIORITY_CONFIG: Record<string, { label: string }> = {
@@ -152,8 +153,9 @@ export default function TicketDetailPage(props: { params: { ticketId: string } }
       ticket?.customerPhone
     ) {
       try {
-        await sendWhatsAppTemplate(
-          { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
+        await sendWhatsAppTemplate(await getClientIdToken(),
+          businessId,
+          { phoneId: waConfig.phoneId },
           ticket.customerPhone,
           "ticket_status_update",
           "en_US",
@@ -244,7 +246,7 @@ export default function TicketDetailPage(props: { params: { ticketId: string } }
         description={`${ticket.customerName} · ${ticket.customerPhone}`}
         backHref="/complaints"
         backLabel="Back to Support Desk"
-        action={
+        actions={
           <Button
             asChild
             variant="outline"

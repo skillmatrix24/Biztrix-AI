@@ -469,7 +469,7 @@ function ProjectsPageContent() {
                 title="Project Registry"
                 description="Click any project to manage milestones and deliverables"
                 bodyClassName="p-0"
-                action={
+                headerRight={
                   <Button
                     type="button"
                     variant="outline"

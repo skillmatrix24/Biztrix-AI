@@ -9,7 +9,7 @@ import {
   verifyRecipientMarketingConsent,
   sendWhatsAppTemplate,
   resolveTemplateClassification,
-} from '@/app/actions/whatsapp-actions';
+} from '@/lib/server/whatsapp-core';
 import {
   TRUSTED_TRANSACTIONAL_REGISTRY,
   KNOWN_TRANSACTIONAL_TEMPLATES,

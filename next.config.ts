@@ -7,8 +7,9 @@ export default function createNextConfig(phase: string): NextConfig {
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? '.firebase/next-dev' : '.next',
     output: 'standalone',
     outputFileTracingRoot: path.join(__dirname, './'),
+    // Type errors must fail the build; they were hiding real runtime bugs.
     typescript: {
-      ignoreBuildErrors: true,
+      ignoreBuildErrors: false,
     },
     eslint: {
       ignoreDuringBuilds: true,
@@ -44,10 +45,14 @@ export default function createNextConfig(phase: string): NextConfig {
               key: 'X-Content-Type-Options',
               value: 'nosniff',
             },
-            {
-              key: 'X-XSS-Protection',
-              value: '1; mode=block',
-            },
+            // Production only: the dev preview (Firebase Studio) is served inside an iframe.
+            ...(phase === PHASE_DEVELOPMENT_SERVER
+              ? []
+              : [
+                  { key: 'Strict-Transport-Security', value: 'max-age=63072000' },
+                  { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+                  { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+                ]),
             {
               key: 'Referrer-Policy',
               value: 'strict-origin-when-cross-origin',

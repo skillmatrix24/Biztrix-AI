@@ -31,6 +31,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { Customer, Lead, Product, Vendor } from "@/lib/mock-db";
 import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import {
   calculateLeadIntentScore,
   createLeadActivityEntry,
@@ -817,7 +818,7 @@ function BillingContent() {
     }
 
     try {
-      await sendWhatsAppTemplate(
+      await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId },
         targetPhone,

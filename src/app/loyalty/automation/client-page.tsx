@@ -48,6 +48,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { suggestAutomationSequence } from "@/ai/flows/suggest-automation-sequence";
 import { listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 const AUTOMATION_TYPES = [
   { id: "first_purchase", label: "First Purchase Welcome", icon: UserPlus, desc: "Onboarding sequence for brand new customers" },
@@ -115,7 +116,8 @@ export default function LoyaltyAutomationPage() {
   useEffect(() => {
     const waConfig = business?.whatsappApiConfig;
     if (waConfig?.isVerified && waConfig?.wabaId && businessId) {
-      listWhatsAppTemplates(businessId, { wabaId: waConfig.wabaId })
+      getClientIdToken()
+        .then((token) => listWhatsAppTemplates(token, businessId, { wabaId: waConfig.wabaId }))
         .then((res) => setTemplates(res.templates || []))
         .catch((error) => {
           console.error(error);

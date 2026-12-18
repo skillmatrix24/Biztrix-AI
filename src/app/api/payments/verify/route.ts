@@ -3,17 +3,6 @@ import crypto from 'crypto';
 import { initializeAdmin } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { buildStorefrontCashbookEntry } from '@/lib/storefront-engine';
-import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
-
-/**
- * Helper to ensure phone number has international country code (91 for India)
- */
-function formatPhoneForMeta(phone: string): string {
-  let clean = phone.replace(/\D/g, '');
-  if (clean.startsWith('0')) clean = clean.substring(1);
-  if (clean.length === 10) return `91${clean}`;
-  return clean;
-}
 
 /**
  * Secure Server Route: Payment Verification & Settlement
@@ -21,6 +10,12 @@ function formatPhoneForMeta(phone: string): string {
  * HARDENED: Uses Admin SDK to bypass public write blocks.
  * SECURITY: NO predictably guessable bypass tokens.
  */
+function safeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a);
+  const bb = Buffer.from(b);
+  return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+}
+
 export async function POST(request: Request) {
   const { db, admin } = initializeAdmin();
   
@@ -35,8 +30,9 @@ export async function POST(request: Request) {
     } = body;
 
     // Resolve Authorization Type
-    const internalToken = request.headers.get('x-biztrix-internal-token');
-    const isInternalCall = internalToken && internalToken === process.env.BIZTRIX_INTERNAL_TOKEN;
+    const internalToken = request.headers.get('x-biztrix-internal-token') || '';
+    const expectedInternal = process.env.BIZTRIX_INTERNAL_TOKEN || '';
+    const isInternalCall = expectedInternal.length > 0 && safeEqual(internalToken, expectedInternal);
 
     if (!businessId || !razorpay_order_id || !razorpay_payment_id || (!razorpay_signature && !isInternalCall)) {
        return NextResponse.json({ success: false, message: "Missing required fields" }, { status: 400 });
@@ -87,7 +83,8 @@ export async function POST(request: Request) {
         const privateSnap = await privateRef.get();
         const privateData = privateSnap.exists ? (privateSnap.data() || {}) : {};
 
-        const secret = process.env.RAZORPAY_KEY_SECRET || privateData?.[gatewayDocId]?.apiSecret || null;
+        // Tenant secret first: create-order signs with the tenant's key, so verification must use the same pair.
+        const secret = privateData?.[gatewayDocId]?.apiSecret || process.env.RAZORPAY_KEY_SECRET || null;
         if (!secret) return NextResponse.json({ success: false, message: "Secret missing" }, { status: 500 });
 
         const generated_signature = crypto
@@ -95,7 +92,7 @@ export async function POST(request: Request) {
           .update(razorpay_order_id + "|" + razorpay_payment_id)
           .digest('hex');
 
-        if (generated_signature !== razorpay_signature) {
+        if (!safeEqual(generated_signature, String(razorpay_signature))) {
           return NextResponse.json({ success: false, message: "Invalid signature" }, { status: 400 });
         }
     }

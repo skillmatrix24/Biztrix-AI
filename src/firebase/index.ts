@@ -48,3 +48,7 @@ export * from './non-blocking-login';
 export * from './errors';
 export * from './error-emitter';
 export { updateDoc, runTransaction };
+/** Current user's Firebase ID token ('' when signed out), for server actions that verify the caller. */
+export async function getClientIdToken(): Promise<string> {
+  return (await initializeFirebase().auth.currentUser?.getIdToken()) ?? '';
+}

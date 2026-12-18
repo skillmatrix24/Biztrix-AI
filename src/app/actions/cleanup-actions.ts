@@ -29,7 +29,7 @@ export async function verifyPlatformOwnerToken(idToken?: string): Promise<Platfo
     const uid = decoded.uid;
 
     const isAuthorized =
-      (email && PLATFORM_OWNER_EMAILS.includes(email)) ||
+      (decoded.email_verified === true && email && PLATFORM_OWNER_EMAILS.includes(email)) ||
       (uid && PLATFORM_OWNER_UIDS.includes(uid));
 
     if (!isAuthorized) {

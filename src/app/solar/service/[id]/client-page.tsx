@@ -53,6 +53,7 @@ import { toast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { format } from "date-fns";
 import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 const SERVICE_STATUS_CONFIG: Record<
   string,
@@ -181,7 +182,7 @@ export default function SolarServiceDetailPage(props: { params: { id: string } }
     setIsNotifying(true);
     try {
       const targetPhone = "91" + (service.customerPhone || "").replace(/\D/g, "").slice(-10);
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
         targetPhone,

@@ -80,6 +80,7 @@ import Link from "next/link";
 import { format, addYears } from "date-fns";
 import { useRouter } from "next/navigation";
 import { sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import { HandoverCertificate } from "../../components/HandoverCertificate";
 
 const INSTALLATION_STATUS_CONFIG: Record<
@@ -239,7 +240,7 @@ export default function SolarInstallationDetailPage(props: { params: { id: strin
     setIsNotifying(true);
     try {
       const targetPhone = "91" + (install.customerPhone || "").replace(/\D/g, "").slice(-10);
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
         targetPhone,

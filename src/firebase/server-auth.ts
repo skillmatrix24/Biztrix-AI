@@ -56,6 +56,7 @@ export async function authenticateMerchantServer(options: {
 
   let verifiedUid: string | undefined = undefined;
   let verifiedEmail: string | undefined = undefined;
+  let emailVerified = false;
 
   if (idToken) {
     try {
@@ -69,6 +70,7 @@ export async function authenticateMerchantServer(options: {
       // Identity derived STRICTLY from verified token
       verifiedUid = decoded.uid;
       verifiedEmail = decoded.email ? String(decoded.email).toLowerCase().trim() : undefined;
+      emailVerified = decoded.email_verified === true;
     } catch (e: any) {
       const code = e?.code || '';
       if (code === 'auth/id-token-expired') {
@@ -89,7 +91,8 @@ export async function authenticateMerchantServer(options: {
 
   // Check Platform Owner privilege via verified credentials
   const isPlatformOwner = Boolean(
-    (verifiedEmail && PLATFORM_OWNER_EMAILS.includes(verifiedEmail)) ||
+    // Matches firestore.rules: an email only grants owner rights once verified.
+    (emailVerified && verifiedEmail && PLATFORM_OWNER_EMAILS.includes(verifiedEmail)) ||
     (verifiedUid && PLATFORM_OWNER_UIDS.includes(verifiedUid))
   );
 

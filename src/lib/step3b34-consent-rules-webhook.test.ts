@@ -3,12 +3,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'crypto';
-import { GET, POST, verifyMetaSignature } from '@/app/api/webhook/whatsapp/route';
-import {
-  recordWhatsAppConsentEventAction,
-  recordAuthenticatedInboundWhatsAppMessage,
-  recordInboundWhatsAppStop,
-} from '@/app/actions/consent-actions';
+import { GET, POST } from '@/app/api/webhook/whatsapp/route';
+import { verifyMetaSignature } from '@/lib/server/whatsapp-inbound';
+import { recordWhatsAppConsentEventAction } from '@/app/actions/consent-actions';
+import { recordAuthenticatedInboundWhatsAppMessage, recordInboundWhatsAppStop } from '@/lib/server/whatsapp-inbound';
 import { COMPLIANCE_CONSTANTS, isAffirmativeWhatsAppOptInText } from '@/lib/compliance-constants';
 
 /**

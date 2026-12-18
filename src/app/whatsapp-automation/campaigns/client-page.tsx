@@ -66,6 +66,7 @@ import Link from "next/link";
 import { format, isAfter, parseISO } from "date-fns";
 import { suggestCampaign } from "@/ai/flows/suggest-loyalty-campaign-flow";
 import { listWhatsAppTemplates, sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 
 function formatPhoneForMeta(phone: string): string {
   let clean = phone.replace(/\D/g, "");
@@ -160,7 +161,7 @@ export default function CampaignHubPage() {
     if (!waConfig?.isVerified || !businessId) return;
     setIsMetaSyncing(true);
     try {
-      const res = await listWhatsAppTemplates(businessId, {
+      const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, {
         wabaId: waConfig.wabaId,
         accessToken: waConfig.accessToken,
       });
@@ -310,7 +311,7 @@ export default function CampaignHubPage() {
           ];
 
           try {
-            const res = await sendWhatsAppTemplate(
+            const res = await sendWhatsAppTemplate(await getClientIdToken(), 
               businessId,
               { phoneId: waConfig.phoneId, category: "MARKETING" },
               targetPhone,

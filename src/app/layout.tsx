@@ -12,6 +12,7 @@ import { Loader2 } from 'lucide-react';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || 'https://biztrix.in'),
   title: 'Biztrix AI | Intelligent Business OS',
   description: 'Enterprise Grade Business Management, Automation & AI Advisor',
   openGraph: {

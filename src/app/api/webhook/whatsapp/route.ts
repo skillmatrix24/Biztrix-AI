@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
-import crypto from 'crypto';
 import { initializeAdmin } from '@/firebase/admin';
-import { sendWhatsAppText } from '@/app/actions/whatsapp-actions';
+import { sendWhatsAppText } from '@/lib/server/whatsapp-core';
 import {
   recordInboundWhatsAppStop,
   recordAuthenticatedInboundWhatsAppMessage,
-} from '@/app/actions/consent-actions';
+  verifyMetaSignature,
+} from '@/lib/server/whatsapp-inbound';
 import { COMPLIANCE_CONSTANTS } from '@/lib/compliance-constants';
 
 /**
@@ -14,72 +14,6 @@ import { COMPLIANCE_CONSTANTS } from '@/lib/compliance-constants';
  * Entitlement: Restricted to businesses with 'feat_whatsapp' or 'suite_growth'.
  * Security: Enforces Meta HMAC-SHA256 (X-Hub-Signature-256) signature verification on POST requests.
  */
-
-/**
- * Validates Meta WhatsApp Webhook POST HMAC-SHA256 signature (X-Hub-Signature-256).
- * Fails closed if the secret is unconfigured, if signature header is missing,
- * malformed, or if timing-safe digest comparison fails.
- */
-export function verifyMetaSignature(
-  rawBody: string,
-  signatureHeader: string | null | undefined,
-  appSecret: string | undefined
-): { isValid: boolean; status?: number; error?: string } {
-  // Fail closed: Webhook secret must be present in environment
-  if (!appSecret || !appSecret.trim()) {
-    return {
-      isValid: false,
-      status: 403,
-      error: 'WHATSAPP_APP_SECRET is not configured on server',
-    };
-  }
-
-  // Reject missing signature
-  if (!signatureHeader || !signatureHeader.trim()) {
-    return {
-      isValid: false,
-      status: 401,
-      error: 'Missing X-Hub-Signature-256 header',
-    };
-  }
-
-  // Check prefix format sha256=
-  if (!signatureHeader.startsWith('sha256=')) {
-    return {
-      isValid: false,
-      status: 401,
-      error: 'Malformed signature header: missing sha256= prefix',
-    };
-  }
-
-  const signatureHex = signatureHeader.slice(7).trim();
-  // Digest must be 64 hexadecimal characters
-  if (!/^[0-9a-fA-F]{64}$/.test(signatureHex)) {
-    return {
-      isValid: false,
-      status: 401,
-      error: 'Invalid signature digest format: expected 64 hex characters',
-    };
-  }
-
-  const expectedHex = crypto
-    .createHmac('sha256', appSecret.trim())
-    .update(rawBody, 'utf8')
-    .digest('hex');
-
-  const sigBuffer = Buffer.from(signatureHex.toLowerCase(), 'hex');
-  const expectedBuffer = Buffer.from(expectedHex.toLowerCase(), 'hex');
-
-  if (sigBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(sigBuffer, expectedBuffer)) {
-    return {
-      isValid: false,
-      status: 401,
-      error: 'Invalid webhook signature',
-    };
-  }
-
-  return { isValid: true };
-}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);

@@ -553,7 +553,7 @@ export default function TaskManagerPage() {
               title="Task Registry"
               description="All team tasks ordered by creation date"
               bodyClassName="p-0"
-              action={
+              headerRight={
                 <Button
                   type="button"
                   variant="outline"

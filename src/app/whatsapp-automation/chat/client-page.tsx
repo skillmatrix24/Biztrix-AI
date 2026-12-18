@@ -46,6 +46,7 @@ import { format, isToday, isYesterday } from "date-fns";
 import { toast } from "@/hooks/use-toast";
 import { cn, getCurrencySymbol } from "@/lib/utils";
 import { sendWhatsAppText, sendWhatsAppTemplate, listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import Link from "next/link";
 
 export default function WhatsAppChatPage() {
@@ -150,7 +151,7 @@ export default function WhatsAppChatPage() {
     setIsSending(true);
     const messageText = inputText.trim();
     try {
-      const res = await sendWhatsAppText(
+      const res = await sendWhatsAppText(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
         activeChatId,
@@ -197,7 +198,7 @@ export default function WhatsAppChatPage() {
     setIsTemplatesOpen(true);
     setIsTemplateLoading(true);
     try {
-      const res = await listWhatsAppTemplates(businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
+      const res = await listWhatsAppTemplates(await getClientIdToken(), businessId, { wabaId: waConfig.wabaId, accessToken: waConfig.accessToken });
       if (res.success) {
         setTemplates(res.templates?.filter((t: any) => t.status === "APPROVED") || []);
       }
@@ -220,7 +221,7 @@ export default function WhatsAppChatPage() {
         },
       ];
 
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         businessId,
         { phoneId: waConfig.phoneId, accessToken: waConfig.accessToken },
         activeChatId,

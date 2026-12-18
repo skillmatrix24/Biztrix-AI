@@ -214,26 +214,14 @@ export default function LeadsPage() {
 
         for (const sfDoc of sfSnap.docs) {
           const sfData = sfDoc.data() || {};
-          const crmId = resolveCrmLeadIdForStorefrontLead(sfDoc.id);
+          const sfPayload = { ...sfData, id: sfDoc.id, name: sfData.name || sfData.customerName };
+          const crmId = resolveCrmLeadIdForStorefrontLead(sfPayload);
           if (existingIds.has(crmId)) continue;
 
           const phoneNorm = normalizePhoneNumber(sfData.phone || "");
           if (phoneNorm.length >= 10 && existingPhones.has(phoneNorm)) continue;
 
-          const crmPayload = buildCrmLeadFromStorefrontPayload({
-            businessId,
-            storefrontLeadId: sfDoc.id,
-            name: sfData.name || sfData.customerName,
-            phone: sfData.phone,
-            email: sfData.email,
-            interest: sfData.interest,
-            message: sfData.message,
-            source: sfData.source,
-            funnelName: sfData.funnelName,
-            budget: sfData.budget,
-            location: sfData.location,
-            todayYmd: getTodayLocalYmd(),
-          });
+          const crmPayload = buildCrmLeadFromStorefrontPayload(sfPayload, businessId, getTodayLocalYmd());
 
           batch.set(
             doc(firestore, "businesses", businessId, "leads", crmId),
@@ -305,7 +293,7 @@ export default function LeadsPage() {
     [pipelineStats.activeLeadsCount, limits, business]
   );
   const isLimitReached = leadsQuota.isReached;
-  const remainingQuota = leadsQuota.isUnlimited
+  const remainingQuota = leadsQuota.limit >= 999999
     ? null
     : Math.max(0, leadsQuota.limit - pipelineStats.activeLeadsCount);
 
@@ -446,7 +434,7 @@ export default function LeadsPage() {
     name: string;
     phone?: string;
     interest?: string;
-    priority?: LeadPriority;
+    priority?: string;
     status?: LeadStatus;
     followUpDate?: string;
     followUpTime?: string;
@@ -468,8 +456,8 @@ export default function LeadsPage() {
 
     const payload = buildFollowUpTaskPayload({
       lead: leadData,
-      fallbackAssigneeId: user?.uid || "",
-      fallbackAssigneeName: actorName,
+      businessId,
+      actorName,
     });
     setDocumentNonBlocking(
       taskRef,

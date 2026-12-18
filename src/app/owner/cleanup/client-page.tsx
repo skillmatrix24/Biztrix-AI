@@ -93,6 +93,7 @@ import {
   MetaTemplateRecord,
 } from "@/lib/meta-outreach-automation";
 import { sendWhatsAppTemplate, listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
+import { getClientIdToken } from "@/firebase";
 import { MetaTemplateAutomationManager } from "@/components/owner/meta-template-automation-manager";
 
 export default function OwnerCleanupClientPage() {
@@ -192,7 +193,8 @@ export default function OwnerCleanupClientPage() {
   useEffect(() => {
     if (!isPlatformOwner || !metaIsVerified || !metaWabaId || !metaAccessToken) return;
     let cancelled = false;
-    listWhatsAppTemplates({ wabaId: metaWabaId, accessToken: metaAccessToken })
+    getClientIdToken()
+      .then((token) => listWhatsAppTemplates(token, { wabaId: metaWabaId, accessToken: metaAccessToken }))
       .then((res) => {
         if (!cancelled && res.success && Array.isArray(res.templates)) {
           setSyncedMetaTemplates(res.templates);
@@ -550,7 +552,7 @@ export default function OwnerCleanupClientPage() {
 
     setIsSendingNotification(true);
     try {
-      const res = await sendWhatsAppTemplate(
+      const res = await sendWhatsAppTemplate(await getClientIdToken(), 
         {
           phoneId: platformMetaConfig.phoneId,
           accessToken: platformMetaConfig.accessToken,
@@ -719,35 +721,35 @@ export default function OwnerCleanupClientPage() {
           label="Total Businesses"
           value={kpiStats.total}
           subtext="Registered tenant instances"
-          Icon={Building2}
+          icon={Building2}
         />
         <KpiStatCard
           label="Stale for Purge"
           value={kpiStats.staleCount}
           subtext="Expired >45 days ago"
           tone={kpiStats.staleCount > 0 ? "danger" : "default"}
-          Icon={Trash2}
+          icon={Trash2}
         />
         <KpiStatCard
           label="Warning Phase"
           value={kpiStats.warningCount}
           subtext="Expired 15-45 days ago"
           tone={kpiStats.warningCount > 0 ? "warning" : "default"}
-          Icon={Clock}
+          icon={Clock}
         />
         <KpiStatCard
           label="Grace Period"
           value={kpiStats.graceCount}
           subtext="Expired <15d (Keep for renewal)"
           tone="default"
-          Icon={Calendar}
+          icon={Calendar}
         />
         <KpiStatCard
           label="Active Pro (Protected)"
           value={kpiStats.proCount}
           subtext="Paid licenses (Never purged)"
           tone="positive"
-          Icon={ShieldCheck}
+          icon={ShieldCheck}
         />
       </div>
 

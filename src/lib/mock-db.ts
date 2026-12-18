@@ -482,7 +482,7 @@ export let tasks: Task[] = [
   { id: 't5', tenantId: MOCK_TENANT_ID, title: 'Initial Site Survey', assignedTo: 's1', assignedName: 'Karan Singh', dueDate: '2024-03-12', dueTime: '15:00', priority: 'medium', status: 'completed', remindWhatsApp: false, repeat: 'none', createdAt: '2024-03-10', projectId: 'pr1' },
 ];
 
-export let fixedExpenses: FixedExpense[] = [
+export let fixedExpenses: import('./fixed-expenses').FixedExpense[] = [
   { 
     id: 'fe1', 
     tenantId: MOCK_TENANT_ID, 

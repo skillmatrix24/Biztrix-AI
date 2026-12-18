@@ -16,3 +16,18 @@ env:
     secret: WHATSAPP_APP_SECRET
     availability:
       - RUNTIME
+
+  # Required in production (see .env.example). Uncomment each one AFTER creating it with
+  # `firebase apphosting:secrets:set <NAME>`, otherwise the rollout fails.
+  # - variable: OTP_HMAC_SECRET
+  #   secret: OTP_HMAC_SECRET
+  #   availability: [RUNTIME]
+  # - variable: RATE_LIMIT_HMAC_SECRET
+  #   secret: RATE_LIMIT_HMAC_SECRET
+  #   availability: [RUNTIME]
+  # - variable: BIZTRIX_INTERNAL_TOKEN
+  #   secret: BIZTRIX_INTERNAL_TOKEN
+  #   availability: [RUNTIME]
+  # - variable: GEMINI_API_KEY
+  #   secret: GEMINI_API_KEY
+  #   availability: [RUNTIME]

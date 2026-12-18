@@ -10,8 +10,13 @@ export function middleware(request: NextRequest) {
   const hostname = rawHost.split(':')[0].toLowerCase().trim();
   const url = request.nextUrl.clone();
 
+  // Never trust tenant-routing headers sent by the client; only this middleware may set them.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.delete('x-biztrix-slug');
+  requestHeaders.delete('x-biztrix-custom-domain');
+
   // 1. Resolve host metadata
-  const isPlatformDomain = hostname.endsWith('biztrix.in') || hostname.endsWith('biztrix.io');
+  const isPlatformDomain = ['biztrix.in', 'biztrix.io'].some((d) => hostname === d || hostname.endsWith(`.${d}`));
   
   // 2. Identify and Route Standard Subdomains
   if (isPlatformDomain) {
@@ -19,7 +24,6 @@ export function middleware(request: NextRequest) {
     if (parts.length >= 3) {
       const slug = parts[0].toLowerCase();
       if (!['www', 'app', 'admin', 'api', 'shop', 'owner'].includes(slug)) {
-        const requestHeaders = new Headers(request.headers);
         requestHeaders.set('x-biztrix-slug', slug);
 
         if (url.pathname === '/') {
@@ -51,7 +55,6 @@ export function middleware(request: NextRequest) {
     hostname.includes('studio-');
   
   if (!isPlatformDomain && !isDevHost) {
-    const requestHeaders = new Headers(request.headers);
     // Pass the full hostname for server-side custom domain lookup
     requestHeaders.set('x-biztrix-custom-domain', hostname);
 
@@ -63,9 +66,9 @@ export function middleware(request: NextRequest) {
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
 
-  return NextResponse.next();
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {
-  matcher: ['/', '/shop/:path*'],
+  matcher: ['/', '/shop/:path*', '/funnel/:path*', '/sitemap.xml'],
 };

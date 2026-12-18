@@ -137,7 +137,8 @@ export async function POST(request: Request) {
     const privateSnap = await privateRef.get();
     const privateData = privateSnap.exists ? (privateSnap.data() || {}) : {};
 
-    const secret = process.env.RAZORPAY_KEY_SECRET || privateData[gatewayDocId]?.apiSecret || null;
+    // Tenant secret first so it always pairs with the tenant's apiKey below.
+    const secret = privateData[gatewayDocId]?.apiSecret || process.env.RAZORPAY_KEY_SECRET || null;
 
     if (!secret) {
       return NextResponse.json({ success: false, message: "Gateway credentials not fully established." }, { status: 500 });

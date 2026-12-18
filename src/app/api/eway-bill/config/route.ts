@@ -109,8 +109,9 @@ export async function POST(req: NextRequest) {
       clientSecret: String(clientSecret || "").trim() || existingSecrets.clientSecret || "",
       gstPassword: String(gstPassword || "").trim() || existingSecrets.gstPassword || "",
       apiKey: String(apiKey || "").trim() || existingSecrets.apiKey || "",
-      customAuthUrl: String(customAuthUrl || "").trim(),
-      customBaseUrl: String(customBaseUrl || "").trim(),
+      // Custom endpoints are only validated (https) for the "custom" provider, so never keep them otherwise.
+      customAuthUrl: provider === "custom" ? String(customAuthUrl || "").trim() : "",
+      customBaseUrl: provider === "custom" ? String(customBaseUrl || "").trim() : "",
     };
 
     const nowIso = new Date().toISOString();

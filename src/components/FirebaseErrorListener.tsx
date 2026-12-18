@@ -18,7 +18,7 @@ export function FirebaseErrorListener() {
       // Non-critical background metadata, list queries, and transient hydration checks should not crash the app
       const path = error?.request?.path || '';
       if (
-        error?.request?.operation === 'list' ||
+        error?.request?.method === 'list' ||
         path.includes('/system/config/') ||
         path.includes('/users') ||
         path.includes('/invites') ||
@@ -26,8 +26,7 @@ export function FirebaseErrorListener() {
       ) {
         console.warn("[FirebaseErrorListener] Non-fatal permission notice (gracefully handled):", {
           path,
-          operation: error?.request?.operation,
-          code: error?.code,
+          method: error?.request?.method,
         });
         return;
       }

@@ -89,7 +89,7 @@ async function runTests() {
     "advisorChat returns clickable actions"
   );
   assert(
-    advisorResponse.actions?.some(a => a.route === "/settings"),
+    !!advisorResponse.actions?.some(a => a.route === "/settings"),
     "advisorChat returns /settings navigation route for printer query"
   );
 
@@ -112,7 +112,7 @@ async function runTests() {
     "advisorChat correctly identifies low-stock items from context"
   );
   assert(
-    stockAdvisorResponse.actions?.some(a => a.route === "/inventory"),
+    !!stockAdvisorResponse.actions?.some(a => a.route === "/inventory"),
     "advisorChat provides direct route to /inventory for low stock alert"
   );
 

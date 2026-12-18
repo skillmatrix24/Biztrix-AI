@@ -26,7 +26,7 @@ import {
   sendMemberVerificationOtpAction,
   verifyMemberVerificationOtpAction,
   issueMembershipCardAction,
-} from '@/app/actions/whatsapp-actions';
+} from '@/lib/server/whatsapp-core';
 
 /**
  * ============================================================================
