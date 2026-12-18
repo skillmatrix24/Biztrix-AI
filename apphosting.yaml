@@ -25,9 +25,6 @@ env:
   # - variable: RATE_LIMIT_HMAC_SECRET
   #   secret: RATE_LIMIT_HMAC_SECRET
   #   availability: [RUNTIME]
-  # - variable: BIZTRIX_INTERNAL_TOKEN
-  #   secret: BIZTRIX_INTERNAL_TOKEN
-  #   availability: [RUNTIME]
   # - variable: GEMINI_API_KEY
   #   secret: GEMINI_API_KEY
   #   availability: [RUNTIME]

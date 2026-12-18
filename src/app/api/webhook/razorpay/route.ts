@@ -2,6 +2,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { initializeAdmin } from '@/firebase/admin';
+import { settleRazorpayPayment } from '@/lib/server/razorpay-settlement';
 
 /**
  * Razorpay Webhook Handler
@@ -72,36 +73,26 @@ export async function POST(request: Request) {
       const rzpPaymentId = payload.payload.payment.entity.id;
       const rzpOrderId = payload.payload.payment.entity.order_id;
       const notes = payload.payload.payment.entity.notes || {};
-      const bizOrderId = notes.orderId;
+      // Membership orders are stored under the Razorpay order id itself (see create-order).
+      const bizOrderId = notes.orderId || (notes.type === 'membership' ? rzpOrderId : undefined);
 
       if (!bizOrderId) {
          return NextResponse.json({ status: 'ok', info: 'No mapping found' });
       }
 
-      // 4. Trigger Settlement via Verification Node
-      // SECURITY: Uses internal token to bypass public signature check
-      const verifyUrl = `${new URL(request.url).origin}/api/payments/verify`;
-      
-      const settlementResponse = await fetch(verifyUrl, {
-        method: 'POST',
-        headers: { 
-            'Content-Type': 'application/json',
-            'x-biztrix-internal-token': process.env.BIZTRIX_INTERNAL_TOKEN || ""
-        },
-        body: JSON.stringify({
-          razorpay_payment_id: rzpPaymentId,
-          razorpay_order_id: rzpOrderId,
-          businessId,
-          orderId: bizOrderId
-        })
+      // 4. Settle directly: this webhook's HMAC signature was verified above.
+      const settlement = await settleRazorpayPayment({
+        businessId,
+        razorpay_order_id: rzpOrderId,
+        razorpay_payment_id: rzpPaymentId,
+        orderId: bizOrderId,
+        trustedWebhook: true,
       });
 
-      const settlementResult = await settlementResponse.json();
-      
-      if (!settlementResponse.ok) {
-        console.error(`[Webhook] Settlement Critical Failure:`, settlementResult);
+      if (settlement.status >= 400) {
+        console.error(`[Webhook] Settlement Critical Failure:`, settlement.body);
         // THROW to return 500. This prompts Razorpay to retry.
-        throw new Error(settlementResult.message || "Settlement failed");
+        throw new Error(settlement.body.message || "Settlement failed");
       }
     }
 
