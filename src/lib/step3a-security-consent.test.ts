@@ -49,6 +49,7 @@ test('[STEP 3A - TASK 1] WhatsApp Token Storage - Admin saves token into private
   authInstance.verifyIdToken = (async () => ({
     uid: 'owner_user_123',
     email: 'skillmatrix24@gmail.com',
+    email_verified: true,
   })) as any;
 
   // Mock Firestore data

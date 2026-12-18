@@ -13,7 +13,9 @@
     "build": "NEXT_TELEMETRY_DISABLED=1 NODE_OPTIONS='--max-old-space-size=4096' next build",
     "start": "next start -H 0.0.0.0 -p ${PORT:-3000}",
     "lint": "next lint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test $(ls src/lib/*.test.ts src/firebase/*.test.ts | grep -v emulator)",
+    "test:emulator": "npx -y firebase-tools emulators:exec --only auth,firestore 'tsx --test src/lib/*emulator*.test.ts'"
   },
   "dependencies": {
     "@genkit-ai/google-genai": "^1.28.0",
@@ -79,6 +81,7 @@
     "genkit-cli": "^1.28.0",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
+    "tsx": "^4.23.16",
     "typescript": "^5"
   }
 }
