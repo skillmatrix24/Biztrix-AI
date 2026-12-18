@@ -13,10 +13,11 @@ import {
 import { POST as webhookPost } from '@/app/api/billing/webhook/route';
 import { POST as verifyPost } from '@/app/api/billing/verify/route';
 import { POST as sweepPost } from '@/app/api/billing/sweep/route';
-import { billingNotices } from '@/lib/platform-billing-notice';
+import { billingNotices, canStartTrial, chargeWithGst, moduleBillingLabel } from '@/lib/platform-billing-shared';
 import {
   cancelModuleAction,
   createModuleSubscriptionAction,
+  ownerSetModuleAction,
   startModuleTrialAction,
 } from '@/app/actions/billing-actions';
 import type { MarketplaceItem } from '@/app/marketplace/data';
@@ -106,6 +107,7 @@ test('billing actions refuse callers without an ID token', async () => {
     startModuleTrialAction('', 'biz_victim', 'feat_whatsapp'),
     createModuleSubscriptionAction('', 'biz_victim', 'feat_whatsapp', 'monthly'),
     cancelModuleAction('', 'biz_victim', 'feat_whatsapp'),
+    ownerSetModuleAction('', 'biz_victim', 'feat_whatsapp', 365),
   ])) {
     assert.equal(res.success, false);
     assert.equal((res as any).error, 'UNAUTHORIZED');
@@ -140,4 +142,15 @@ test('sweep route needs the cron secret', async () => {
   process.env.CRON_SECRET = 'cron123';
   const wrong = await sweepPost(new Request('http://x', { method: 'POST', headers: { authorization: 'Bearer nope' } }));
   assert.equal(wrong.status, 401);
+});
+
+test('UI helpers: trial button once, GST-inclusive charge, status line', () => {
+  assert.equal(canStartTrial({ isTrialAvailable: true }, undefined), true);
+  assert.equal(canStartTrial({ isTrialAvailable: true }, sub({ status: 'expired', trialUsed: true })), false);
+  assert.equal(canStartTrial({ isTrialAvailable: false }, undefined), false);
+  assert.equal(chargeWithGst(499), 588.82);
+  assert.match(moduleBillingLabel(sub({ status: 'active' }), NOW)!, /Autopay renews/);
+  assert.match(moduleBillingLabel(sub({ status: 'active', cancelAtPeriodEnd: true }), NOW)!, /Cancelled/);
+  assert.equal(moduleBillingLabel(sub({ status: 'trial', currentPeriodEnd: NOW - 1 }), NOW), null);
+  assert.equal(moduleBillingLabel(undefined, NOW), null);
 });

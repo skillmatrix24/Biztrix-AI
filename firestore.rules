@@ -34,6 +34,12 @@ service cloud.firestore {
 
     // --- SYSTEM & AUDIT RULES ---
 
+    // PLATFORM BILLING GST RECORDS (written by the server only)
+    match /platformInvoices/{paymentId} {
+      allow read: if isPlatformOwner() || (isSignedIn() && isBusinessMember(resource.data.businessId));
+      allow write: if false;
+    }
+
     match /system/logs/payments/{logId} {
       allow read, write: if isPlatformOwner();
     }

@@ -1,33 +1,20 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { AlertCircle } from "lucide-react";
-import { collection, onSnapshot } from "firebase/firestore";
-import { useFirestore } from "@/firebase";
 import { Button } from "@/components/ui/button";
 import { bundles, individuals } from "@/app/marketplace/data";
-import { billingNotices } from "@/lib/platform-billing-notice";
+import { billingNotices } from "@/lib/platform-billing-shared";
+import { usePlatformSubscriptions } from "@/hooks/use-platform-subscriptions";
 
 const moduleName = (id: string) => [...bundles, ...individuals].find((i) => i.id === id)?.name || id;
 const dateText = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 /** Workspace-wide warning: a trial or grace period ending within 3 days, or a failed autopay charge. */
 export function BillingStatusBanner({ businessId }: { businessId?: string }) {
-  const firestore = useFirestore();
-  const [subs, setSubs] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (!firestore || !businessId) return;
-    // Plain onSnapshot, not useCollection: a permission error (rules not yet deployed) must stay silent.
-    return onSnapshot(
-      collection(firestore, "businesses", businessId, "platformSubscriptions"),
-      (snap) => setSubs(snap.docs.map((d) => ({ moduleId: d.id, ...d.data() }))),
-      () => setSubs([])
-    );
-  }, [firestore, businessId]);
-
-  const notices = billingNotices(subs, Date.now());
+  const subs = usePlatformSubscriptions(businessId);
+  const notices = billingNotices(Object.values(subs), Date.now());
   if (notices.length === 0) return null;
   const failed = notices.some((n) => n.kind === "payment_failed");
 

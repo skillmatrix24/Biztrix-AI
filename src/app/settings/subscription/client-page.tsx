@@ -42,7 +42,6 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-  updateDocumentNonBlocking,
 } from "@/firebase";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -67,6 +66,10 @@ import {
   type MarketplaceBillingCycle,
 } from "@/lib/marketplace-catalog";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
+import { usePlatformSubscriptions } from "@/hooks/use-platform-subscriptions";
+import { ModuleBuyButtons } from "@/components/billing/module-buy-buttons";
+import { canStartTrial, moduleBillingLabel } from "@/lib/platform-billing-shared";
+import { buyModule, startModuleTrial, turnOffModule } from "@/lib/platform-checkout";
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
   Lightbulb,
@@ -134,6 +137,8 @@ export default function SubscriptionPage() {
 
   const [billingCycle, setBillingCycle] = useState<MarketplaceBillingCycle>("monthly");
   const [confirmTurnOffItem, setConfirmTurnOffItem] = useState<MarketplaceItem | null>(null);
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const platformSubs = usePlatformSubscriptions(businessId);
 
   const activeAddonIds: string[] = useMemo(
     () => (Array.isArray(business?.activeAddonIds) ? business.activeAddonIds : []),
@@ -176,61 +181,68 @@ export default function SubscriptionPage() {
     );
   }, [userRole, user?.uid, business?.ownerId]);
 
-  const handleToggleAddon = (item: MarketplaceItem, enable: boolean) => {
-    if (!isSignedIn || !businessRef) {
-      toast({
-        title: "Sign in required",
-        description: "Sign in to your business account to update active modules.",
-      });
-      return;
+  const guardAdmin = () => {
+    if (!isSignedIn || !businessId) {
+      toast({ title: "Sign in required", description: "Sign in to your business account to update active modules." });
+      return false;
     }
-
     if (!isAdmin) {
       toast({
         variant: "destructive",
         title: "Administrator Permission Required",
         description: "Only workspace owners and administrators can manage active modules.",
       });
-      return;
+      return false;
     }
-
-    if (!enable) {
-      setConfirmTurnOffItem(item);
-      return;
-    }
-
-    if (activeAddonIds.includes(item.id)) return;
-
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: [...activeAddonIds, item.id],
-      updatedAt: new Date().toISOString(),
-    });
-
-    toast({
-      title: `${item.name} Activated`,
-      description: "Unlocked in your sidebar immediately.",
-    });
+    return true;
   };
 
-  const confirmDisable = (item: MarketplaceItem) => {
-    if (!businessRef) return;
-    if (!isAdmin) {
+  /** Free trial or "Buy now" (Razorpay autopay). The server decides what unlocks. */
+  const handleGetModule = async (item: MarketplaceItem, mode: "trial" | "pro") => {
+    if (!guardAdmin() || busyItemId) return;
+    setBusyItemId(item.id);
+    try {
+      const result =
+        mode === "trial"
+          ? await startModuleTrial(businessId!, item.id)
+          : await buyModule(businessId!, item.id, billingCycle, {
+              moduleName: item.name,
+              email: user?.email,
+              name: userProfile?.name,
+            });
+      if (!result.ok) {
+        toast({ variant: "destructive", title: "Could not complete", description: result.error });
+        return;
+      }
       toast({
-        variant: "destructive",
-        title: "Administrator Permission Required",
-        description: "Only workspace owners and administrators can turn off modules.",
+        title: mode === "trial" ? `Free trial started: ${item.name}` : `${item.name} subscribed`,
+        description:
+          mode === "trial" ? "Unlocked in your sidebar now." : result.pending
+            ? "Payment received. It unlocks once Razorpay confirms the autopay mandate."
+            : "Autopay is on and the module is unlocked.",
       });
-      return;
+    } finally {
+      setBusyItemId(null);
     }
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: activeAddonIds.filter((id) => id !== item.id),
-      updatedAt: new Date().toISOString(),
-    });
-    setConfirmTurnOffItem(null);
-    toast({
-      title: `${item.name} Turned Off`,
-      description: "Removed from your active plan. Saved records remain safe.",
-    });
+  };
+
+  const confirmDisable = async (item: MarketplaceItem) => {
+    if (!guardAdmin() || busyItemId) return;
+    setBusyItemId(item.id);
+    try {
+      const result = await turnOffModule(businessId!, item.id);
+      if (!result.ok) {
+        toast({ variant: "destructive", title: "Could not turn off", description: result.error });
+        return;
+      }
+      setConfirmTurnOffItem(null);
+      toast({
+        title: `${item.name} turned off`,
+        description: "Autopay is stopped. Paid modules stay active until the end of the paid period.",
+      });
+    } finally {
+      setBusyItemId(null);
+    }
   };
 
   return (
@@ -422,6 +434,11 @@ export default function SubscriptionPage() {
                           <p className="text-xs text-slate-600 line-clamp-1">
                             {meta?.bestFor || item.description}
                           </p>
+                          {moduleBillingLabel(platformSubs[item.id], Date.now()) && (
+                            <p className="text-[11px] font-medium text-slate-500">
+                              {moduleBillingLabel(platformSubs[item.id], Date.now())}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -448,8 +465,11 @@ export default function SubscriptionPage() {
 
                         <Switch
                           checked={true}
+                          disabled={busyItemId === item.id}
                           aria-label={`Turn off ${item.name}`}
-                          onCheckedChange={(checked) => handleToggleAddon(item, checked)}
+                          onCheckedChange={(checked) => {
+                            if (!checked && guardAdmin()) setConfirmTurnOffItem(item);
+                          }}
                         />
                       </div>
                     </div>
@@ -559,14 +579,15 @@ export default function SubscriptionPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
+                        <ModuleBuyButtons
                           size="sm"
-                          onClick={() => handleToggleAddon(suite, true)}
-                          className="flex-1 h-8 rounded-lg text-xs font-semibold"
-                        >
-                          Start {suite.trialDays ?? limits.trialDurationDays}-Day Trial
-                        </Button>
+                          className="flex-1"
+                          busy={busyItemId === suite.id}
+                          canTrial={canStartTrial(suite, platformSubs[suite.id])}
+                          trialDays={suite.trialDays ?? limits.trialDurationDays}
+                          onTrial={() => handleGetModule(suite, "trial")}
+                          onBuy={() => handleGetModule(suite, "pro")}
+                        />
                         <Button
                           asChild
                           size="sm"
@@ -682,6 +703,7 @@ export default function SubscriptionPage() {
                 <Button
                   type="button"
                   variant="destructive"
+                  disabled={busyItemId === confirmTurnOffItem.id}
                   onClick={() => confirmDisable(confirmTurnOffItem)}
                   className="rounded-xl"
                 >

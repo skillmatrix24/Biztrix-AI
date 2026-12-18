@@ -9,6 +9,7 @@ import {
   type MarketplaceBillingCycle,
 } from '@/lib/marketplace-catalog';
 import { safeEqual } from '@/lib/server/razorpay-settlement';
+import { PLATFORM_GST_PERCENT } from '@/lib/platform-billing-shared';
 
 /**
  * Platform billing: Biztrix charging tenants for paid modules through Razorpay Subscriptions (autopay).
@@ -16,7 +17,6 @@ import { safeEqual } from '@/lib/server/razorpay-settlement';
  * businesses/{id}/platformSubscriptions/{moduleId}; activeAddonIds is a cache rebuilt from it.
  */
 
-export const PLATFORM_GST_PERCENT = 18;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Razorpay retries failed autopay charges; access continues this long after the period end. */
 const PAST_DUE_GRACE_MS = 3 * DAY_MS;
@@ -119,7 +119,7 @@ export interface RazorpaySubscriptionEvent {
   created_at?: number;
   payload?: {
     subscription?: { entity?: { id: string; current_end?: number | null; plan_id?: string; notes?: Record<string, any> } };
-    payment?: { entity?: { id: string } };
+    payment?: { entity?: { id: string; amount?: number } };
   };
 }
 
@@ -290,9 +290,9 @@ export async function createModuleSubscription(businessId: string, moduleId: str
 
 /** "Turn off": paid subscriptions stop renewing (access until period end); trials end now. */
 export async function cancelModule(businessId: string, moduleId: string) {
+  // No doc = switched on before platform billing; ending it here also removes it from activeAddonIds.
   const cur = await readModule(businessId, moduleId);
-  if (!cur) throw new BillingError('No subscription for this module.', 404);
-  if (cur.razorpaySubscriptionId && !['halted', 'cancelled', 'expired'].includes(cur.status)) {
+  if (cur?.razorpaySubscriptionId && !['halted', 'cancelled', 'expired'].includes(cur.status)) {
     const { rzp } = platformRazorpay();
     // Not yet charged (trial with a pending mandate, or pending_auth): cancel immediately.
     const atCycleEnd = cur.status === 'active' || cur.status === 'past_due';
@@ -309,8 +309,54 @@ export async function cancelModule(businessId: string, moduleId: string) {
 export async function applySubscriptionEvent(evt: RazorpaySubscriptionEvent): Promise<boolean> {
   const notes = evt.payload?.subscription?.entity?.notes || {};
   if (notes.type !== 'platform_module' || !notes.businessId || !notes.moduleId) return false;
-  const next = await updateModule(String(notes.businessId), String(notes.moduleId), (cur, now) => eventPatch(cur, evt, now));
+  const businessId = String(notes.businessId);
+  const moduleId = String(notes.moduleId);
+  const next = await updateModule(businessId, moduleId, (cur, now) => eventPatch(cur, evt, now));
+  const payment = evt.payload?.payment?.entity;
+  if (evt.event === 'subscription.charged' && payment?.id && next?.razorpaySubscriptionId === evt.payload?.subscription?.entity?.id) {
+    await recordInvoice(businessId, moduleId, String(notes.cycle || ''), payment);
+  }
   return next !== null;
+}
+
+/** GST record per charge. The doc id is the payment id, so a repeated webhook writes it once. */
+async function recordInvoice(businessId: string, moduleId: string, cycle: string, payment: { id: string; amount?: number }) {
+  const { db } = initializeAdmin();
+  const ref = db.doc(`platformInvoices/${payment.id}`);
+  if ((await ref.get()).exists) return;
+  const biz = (await db.doc(`businesses/${businessId}`).get()).data() || {};
+  const amountPaise = Number(payment.amount) || 0;
+  const taxablePaise = Math.round((amountPaise * 100) / (100 + PLATFORM_GST_PERCENT));
+  await ref.set({
+    paymentId: payment.id,
+    businessId,
+    businessName: biz.name || '',
+    buyerGstin: biz.gstin || '',
+    moduleId,
+    cycle,
+    amountPaise,
+    taxablePaise,
+    gstPaise: amountPaise - taxablePaise,
+    gstPercent: PLATFORM_GST_PERCENT,
+    paidAt: Date.now(),
+  });
+}
+
+/**
+ * Platform owner: give a module free for `days`, or revoke it now (days = 0).
+ * Revoking also stops any running autopay so the tenant is not charged for a module they lost.
+ */
+export async function ownerSetModule(businessId: string, moduleId: string, days: number) {
+  const cur = await readModule(businessId, moduleId);
+  if (days <= 0 && cur?.razorpaySubscriptionId && !['halted', 'cancelled', 'expired'].includes(cur.status)) {
+    const { rzp } = platformRazorpay();
+    await rzp.subscriptions.cancel(cur.razorpaySubscriptionId, false);
+  }
+  return updateModule(businessId, moduleId, (_c, now) =>
+    days > 0
+      ? { status: 'grace', currentPeriodEnd: now + days * DAY_MS, cancelAtPeriodEnd: false }
+      : { status: 'cancelled', currentPeriodEnd: now, cancelAtPeriodEnd: false }
+  );
 }
 
 // ---------- Expiry sweep ----------

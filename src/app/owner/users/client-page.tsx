@@ -76,7 +76,9 @@ import {
   deleteDocumentNonBlocking,
   setDocumentNonBlocking,
   useDoc,
+  getClientIdToken,
 } from "@/firebase";
+import { ownerSetModuleAction } from "@/app/actions/billing-actions";
 import { collection, doc, serverTimestamp } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -259,26 +261,27 @@ export default function GlobalUserManagementPage() {
     setIsDetailOpen(true);
   };
 
-  const handleToggleModule = (moduleId: string) => {
+  /** Grant (free for one year) or revoke through the server, so billing state and activeAddonIds stay in step. */
+  const handleToggleModule = async (moduleId: string) => {
     if (!selectedBusiness || !isPlatformOwner) return;
 
-    const currentAddons = selectedBusiness.activeAddonIds || [];
+    const currentAddons: string[] = selectedBusiness.activeAddonIds || [];
     const isCurrentlyActive = currentAddons.includes(moduleId);
+    const res = await ownerSetModuleAction(await getClientIdToken(), selectedBusiness.id, moduleId, isCurrentlyActive ? 0 : 365);
+    if (!res.success) {
+      toast({ variant: "destructive", title: "Could not update module", description: res.error });
+      return;
+    }
 
     const newAddons = isCurrentlyActive
       ? currentAddons.filter((id: string) => id !== moduleId)
       : [...currentAddons, moduleId];
-
-    const bizRef = doc(firestore, "businesses", selectedBusiness.id);
-    updateDocumentNonBlocking(bizRef, {
-      activeAddonIds: newAddons,
-      updatedAt: serverTimestamp(),
-    });
-
     setSelectedBusiness({ ...selectedBusiness, activeAddonIds: newAddons });
     toast({
-      title: isCurrentlyActive ? "Module Revoked" : "Module Activated",
-      description: `Active add-ons updated for ${selectedBusiness.name || "workspace"}.`,
+      title: isCurrentlyActive ? "Module Revoked" : "Module Granted for 1 Year",
+      description: isCurrentlyActive
+        ? `Removed from ${selectedBusiness.name || "workspace"}; any autopay for it is stopped.`
+        : `Complimentary access for ${selectedBusiness.name || "workspace"}.`,
     });
   };
 

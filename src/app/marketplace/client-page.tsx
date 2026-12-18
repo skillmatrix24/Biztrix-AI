@@ -43,8 +43,6 @@ import {
   useFirestore,
   useMemoFirebase,
   useUser,
-  updateDocumentNonBlocking,
-  setDocumentNonBlocking,
 } from "@/firebase";
 import {
   Table,
@@ -77,6 +75,10 @@ import {
   type MarketplaceCategoryFilter,
 } from "@/lib/marketplace-catalog";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
+import { usePlatformSubscriptions } from "@/hooks/use-platform-subscriptions";
+import { ModuleBuyButtons } from "@/components/billing/module-buy-buttons";
+import { canStartTrial, chargeWithGst, PLATFORM_GST_PERCENT } from "@/lib/platform-billing-shared";
+import { buyModule, startModuleTrial, turnOffModule, type BillingResult } from "@/lib/platform-checkout";
 import type { MarketplaceItem } from "./data";
 
 const iconMap: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -150,6 +152,8 @@ export default function MarketplacePage() {
     mode: "trial" | "pro";
   } | null>(null);
   const [purchaseCycle, setPurchaseCycle] = useState<MarketplaceBillingCycle>("monthly");
+  const [isBillingBusy, setIsBillingBusy] = useState(false);
+  const platformSubs = usePlatformSubscriptions(businessId);
 
   const userRole = (userProfile?.role || "").toLowerCase();
   const isAdmin = useMemo(() => {
@@ -219,56 +223,47 @@ export default function MarketplacePage() {
     setPurchaseModalItem({ item, mode });
   };
 
-  const executeActivation = (
+  const reportBillingError = (result: BillingResult) => {
+    if (!result.ok) toast({ variant: "destructive", title: "Could not complete", description: result.error });
+  };
+
+  const executeActivation = async (
     item: MarketplaceItem,
     mode: "trial" | "pro",
     cycle: MarketplaceBillingCycle
   ) => {
-    if (!businessRef || !businessId || !user) return;
-    if (activeAddonIds.includes(item.id)) {
+    if (!businessId || !user || isBillingBusy) return;
+    setIsBillingBusy(true);
+    try {
+      const result =
+        mode === "trial"
+          ? await startModuleTrial(businessId, item.id)
+          : await buyModule(businessId, item.id, cycle, {
+              moduleName: item.name,
+              email: user.email,
+              name: userProfile?.name,
+            });
+      if (!result.ok) return reportBillingError(result);
       setPurchaseModalItem(null);
-      return;
+      setQuickViewItem(null);
+      toast({
+        title: mode === "trial" ? `Free trial started: ${item.name}` : `${item.name} subscribed`,
+        description:
+          mode === "trial"
+            ? `Unlocked in ${business?.name || "your workspace"} for ${item.trialDays ?? limits.trialDurationDays} days.`
+            : result.pending
+              ? "Payment received. The module unlocks as soon as Razorpay confirms the autopay mandate."
+              : `Autopay is on (${cycle} billing). The module is unlocked.`,
+      });
+    } catch (err: any) {
+      reportBillingError({ ok: false, error: err?.message || "Request failed." });
+    } finally {
+      setIsBillingBusy(false);
     }
-
-    const updatedIds = [...activeAddonIds, item.id];
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: updatedIds,
-      updatedAt: new Date().toISOString(),
-    });
-
-    // Record subscription log in Firestore for audit & billing tracking
-    const subLogRef = doc(firestore, "businesses", businessId, "subscriptions", item.id);
-    setDocumentNonBlocking(
-      subLogRef,
-      {
-        id: item.id,
-        moduleId: item.id,
-        moduleName: item.name,
-        businessId,
-        businessName: business?.name || "Workspace",
-        category: item.category,
-        price: item.price,
-        billingCycle: cycle,
-        mode: mode === "trial" ? "trial" : "active",
-        status: "active",
-        activatedAt: new Date().toISOString(),
-        activatedByUid: user.uid,
-        activatedByEmail: user.email || "",
-      },
-      { merge: true }
-    );
-
-    setPurchaseModalItem(null);
-    setQuickViewItem(null);
-
-    toast({
-      title: mode === "pro" ? `${item.name} Activated` : `14-Day Free Trial: ${item.name}`,
-      description: `Added to ${business?.name || "your workspace"} sidebar (${cycle} billing).`,
-    });
   };
 
-  const handleDeactivate = (item: MarketplaceItem) => {
-    if (!isSignedIn || !businessRef) return;
+  const handleDeactivate = async (item: MarketplaceItem) => {
+    if (!isSignedIn || !businessId || isBillingBusy) return;
     if (!isAdmin) {
       toast({
         variant: "destructive",
@@ -277,32 +272,19 @@ export default function MarketplacePage() {
       });
       return;
     }
-
-    const updatedIds = activeAddonIds.filter((id) => id !== item.id);
-    updateDocumentNonBlocking(businessRef, {
-      activeAddonIds: updatedIds,
-      updatedAt: new Date().toISOString(),
-    });
-
-    if (businessId) {
-      const subLogRef = doc(firestore, "businesses", businessId, "subscriptions", item.id);
-      setDocumentNonBlocking(
-        subLogRef,
-        {
-          status: "disabled",
-          disabledAt: new Date().toISOString(),
-          disabledByUid: user?.uid,
-        },
-        { merge: true }
-      );
+    setIsBillingBusy(true);
+    try {
+      const result = await turnOffModule(businessId, item.id);
+      if (!result.ok) return reportBillingError(result);
+      setConfirmDeactivateItem(null);
+      setQuickViewItem(null);
+      toast({
+        title: `${item.name} turned off`,
+        description: "Autopay is stopped. Paid modules stay active until the end of the paid period.",
+      });
+    } finally {
+      setIsBillingBusy(false);
     }
-
-    setConfirmDeactivateItem(null);
-    setQuickViewItem(null);
-    toast({
-      title: `${item.name} Disabled`,
-      description: "This module has been removed from your active add-ons.",
-    });
   };
 
   const resetFilters = () => {
@@ -690,17 +672,12 @@ export default function MarketplacePage() {
                           </Button>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            onClick={() =>
-                              handleOpenPurchase(bundle, bundle.isTrialAvailable ? "trial" : "pro")
-                            }
-                            className="flex-1 h-10 rounded-xl font-semibold text-xs"
-                          >
-                            {bundle.isTrialAvailable ? `Start ${trialDays}-Day Free Trial` : "Activate Suite"}
-                          </Button>
-                        </div>
+                        <ModuleBuyButtons
+                          canTrial={canStartTrial(bundle, platformSubs[bundle.id])}
+                          trialDays={trialDays}
+                          onTrial={() => handleOpenPurchase(bundle, "trial")}
+                          onBuy={() => handleOpenPurchase(bundle, "pro")}
+                        />
                       )}
 
                       <Link
@@ -855,16 +832,13 @@ export default function MarketplacePage() {
                             )}
                           </>
                         ) : (
-                          <Button
-                            type="button"
+                          <ModuleBuyButtons
                             size="sm"
-                            onClick={() =>
-                              handleOpenPurchase(item, item.isTrialAvailable ? "trial" : "pro")
-                            }
-                            className="h-9 rounded-xl px-4 text-xs font-semibold"
-                          >
-                            {item.isTrialAvailable ? `Try ${trialDays} Days Free` : "Activate"}
-                          </Button>
+                            canTrial={canStartTrial(item, platformSubs[item.id])}
+                            trialDays={trialDays}
+                            onTrial={() => handleOpenPurchase(item, "trial")}
+                            onBuy={() => handleOpenPurchase(item, "pro")}
+                          />
                         )}
                       </div>
                     </div>
@@ -1038,20 +1012,12 @@ export default function MarketplacePage() {
                       </Link>
                     </Button>
                   ) : (
-                    <Button
-                      type="button"
-                      onClick={() => {
-                        handleOpenPurchase(
-                          quickViewItem,
-                          quickViewItem.isTrialAvailable ? "trial" : "pro"
-                        );
-                      }}
-                      className="rounded-xl"
-                    >
-                      {quickViewItem.isTrialAvailable
-                        ? `Start ${quickViewItem.trialDays ?? limits.trialDurationDays}-Day Trial`
-                        : "Activate Now"}
-                    </Button>
+                    <ModuleBuyButtons
+                      canTrial={canStartTrial(quickViewItem, platformSubs[quickViewItem.id])}
+                      trialDays={quickViewItem.trialDays ?? limits.trialDurationDays}
+                      onTrial={() => handleOpenPurchase(quickViewItem, "trial")}
+                      onBuy={() => handleOpenPurchase(quickViewItem, "pro")}
+                    />
                   )}
                 </div>
               </DialogFooter>
@@ -1074,7 +1040,13 @@ export default function MarketplacePage() {
               purchaseCycle,
               item.annualDiscountPercent ?? limits.annualDiscountPercent
             );
-            const isTrial = mode === "trial" && item.isTrialAvailable;
+            const isTrial = mode === "trial" && canStartTrial(item, platformSubs[item.id]);
+            const chargeTotal = chargeWithGst(purchaseCycle === "yearly" ? pricing.yearlyTotal : pricing.monthlyOriginal);
+            const runningSub = platformSubs[item.id];
+            const firstChargeAt =
+              runningSub && ["trial", "grace"].includes(runningSub.status) && runningSub.currentPeriodEnd > Date.now()
+                ? new Date(runningSub.currentPeriodEnd).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+                : null;
 
             return (
               <>
@@ -1085,7 +1057,7 @@ export default function MarketplacePage() {
                     </div>
                     <div>
                       <DialogTitle className="text-base font-bold text-slate-900">
-                        {isTrial ? `Start Free Trial: ${item.name}` : `Activate ${item.name}`}
+                        {isTrial ? `Start Free Trial: ${item.name}` : `Buy ${item.name}`}
                       </DialogTitle>
                       <p className="text-xs text-slate-500">
                         Workspace: <span className="font-semibold text-slate-800">{business?.name || "Workspace"}</span>
@@ -1151,9 +1123,11 @@ export default function MarketplacePage() {
                       </p>
                     )}
                     <div className="pt-2 border-t border-slate-200 flex justify-between items-center text-xs">
-                      <span className="text-slate-500">Charge Today:</span>
+                      <span className="text-slate-500">{isTrial || !firstChargeAt ? "Charge Today:" : `First charge on ${firstChargeAt}:`}</span>
                       <span className="font-bold text-emerald-700">
-                        {isTrial ? "₹0.00 (14 Days Free)" : `₹${pricing.effectiveMonthly.toLocaleString()} (Added to Plan)`}
+                        {isTrial
+                          ? `₹0.00 (${item.trialDays ?? limits.trialDurationDays} Days Free)`
+                          : `₹${chargeTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })} incl. ${PLATFORM_GST_PERCENT}% GST`}
                       </span>
                     </div>
                   </div>
@@ -1161,7 +1135,7 @@ export default function MarketplacePage() {
                   <div className="text-[11px] text-slate-500 bg-slate-100/70 p-3 rounded-lg leading-relaxed">
                     {isTrial
                       ? `You will get instant full access for ${item.trialDays ?? limits.trialDurationDays} days. Features unlock in your workspace navigation immediately.`
-                      : `This module will be immediately active for all team members in ${business?.name || "your workspace"}. You can manage or disable anytime.`}
+                      : `Autopay renews every ${purchaseCycle === "yearly" ? "year" : "month"} via UPI AutoPay, card or e-mandate on Razorpay. Turn it off anytime; the module stays active until the paid period ends.`}
                   </div>
                 </div>
 
@@ -1176,10 +1150,11 @@ export default function MarketplacePage() {
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => executeActivation(item, mode, purchaseCycle)}
+                    disabled={isBillingBusy}
+                    onClick={() => executeActivation(item, isTrial ? "trial" : "pro", purchaseCycle)}
                     className="rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white flex-1"
                   >
-                    {isTrial ? "Confirm & Start Free Trial" : "Confirm & Activate"}
+                    {isBillingBusy ? "Please wait..." : isTrial ? "Confirm & Start Free Trial" : "Continue to Payment"}
                   </Button>
                 </DialogFooter>
               </>
@@ -1216,6 +1191,7 @@ export default function MarketplacePage() {
                 <Button
                   type="button"
                   variant="destructive"
+                  disabled={isBillingBusy}
                   onClick={() => handleDeactivate(confirmDeactivateItem)}
                   className="rounded-xl"
                 >

@@ -1,6 +1,7 @@
 'use server';
 
 import { authenticateMerchantServer } from '@/firebase/server-auth';
+import { verifyPlatformOwnerToken } from '@/app/actions/cleanup-actions';
 import * as billing from '@/lib/server/platform-billing';
 import type { MarketplaceBillingCycle } from '@/lib/marketplace-catalog';
 
@@ -33,4 +34,16 @@ export async function createModuleSubscriptionAction(
 
 export async function cancelModuleAction(idToken: string, businessId: string, moduleId: string) {
   return run(idToken, businessId, () => billing.cancelModule(businessId, moduleId));
+}
+
+/** Platform owner only: complimentary access for `days` (default one year), or revoke with days = 0. */
+export async function ownerSetModuleAction(idToken: string, businessId: string, moduleId: string, days = 365) {
+  if (!(await verifyPlatformOwnerToken(idToken)).authorized) return { success: false as const, error: 'UNAUTHORIZED' };
+  try {
+    return { success: true as const, data: await billing.ownerSetModule(businessId, moduleId, days) };
+  } catch (err: any) {
+    if (err instanceof billing.BillingError) return { success: false as const, error: err.message };
+    console.error('[platform-billing owner]', err);
+    return { success: false as const, error: 'Could not update the module. Please try again.' };
+  }
 }
