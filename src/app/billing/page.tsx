@@ -1,4 +1,6 @@
 import ClientPage from "./client-page";
+
+export const metadata = { title: "Billing | Biztrix AI" };
 export type { BillItem } from "./client-page";
 
 export default async function Page(props: {

@@ -1,5 +1,7 @@
 import ClientPage from "./client-page";
 
+
+export const metadata = { title: "Feedback Form | Biztrix AI" };
 export default async function Page(props: {
   params: Promise<{ businessId: string }>;
   searchParams: Promise<Record<string, string | string[] | undefined>>;
