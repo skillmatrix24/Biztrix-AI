@@ -83,6 +83,7 @@ import {
 } from "@/lib/support-knowledge-base";
 import { cleanWhatsAppPhone, buildWhatsAppDirectUrl } from "@/lib/cleanup-notifications";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 // Icon mapping helper
 function resolveGuideIcon(iconName: string) {
   switch (iconName) {
@@ -177,8 +178,7 @@ export default function CustomerCareClientPage() {
   };
 
   const isPlatformOwner =
-    user?.email?.toLowerCase() === "skillmatrix24@gmail.com" ||
-    user?.email?.toLowerCase() === "gw7infra@gmail.com" ||
+    isPlatformOwnerEmail(user?.email) ||
     user?.uid === "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2" ||
     user?.uid === "jA4htunMjSVcMBpRuzfSx8yooHC2";
 

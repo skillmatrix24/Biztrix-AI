@@ -45,6 +45,7 @@ import { collection, query, orderBy, doc, where } from "firebase/firestore";
 import { getCurrencySymbol } from "@/lib/utils";
 import Link from "next/link";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export default function SolarReportsPage() {
   const firestore = useFirestore();
   const { user } = useUser();
@@ -62,7 +63,7 @@ export default function SolarReportsPage() {
     return (
       role === "admin" ||
       role === "manager" ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [profile, user]);
 

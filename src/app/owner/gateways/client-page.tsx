@@ -48,6 +48,7 @@ import { collection, doc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const GATEWAY_TYPES = [
   { id: "STRIPE", name: "Stripe", icon: Globe, color: "text-indigo-600" },
   {
@@ -70,7 +71,7 @@ export default function PlatformGatewaysPage() {
   const { user } = useUser();
 
   const isPlatformOwner =
-    user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+    isPlatformOwnerEmail(user?.email);
 
   const gatewaysQuery = useMemoFirebase(
     () =>

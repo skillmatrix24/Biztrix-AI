@@ -78,6 +78,7 @@ import { HistoryTab } from "../../components/HistoryTab";
 import { GuidelinesTab } from "../../components/GuidelinesTab";
 import { CouponPublicCard } from "../../components/CouponPublicCard";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const HighlightedText = ({
   text,
   highlight,
@@ -172,7 +173,7 @@ export default function MemberPublicPortal(props: {
     return (
       userProfile?.businessId === businessId &&
       (["admin", "manager", "staff", "agent", "accountant"].includes(role) ||
-        user?.email?.toLowerCase() === "skillmatrix24@gmail.com")
+        isPlatformOwnerEmail(user?.email))
     );
   }, [userProfile, user, businessId]);
 

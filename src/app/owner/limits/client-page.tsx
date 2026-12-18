@@ -100,6 +100,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 type LimitsTab = "quotas" | "suites" | "addons" | "preview";
 
 const MODULE_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -188,7 +189,7 @@ export default function PlatformLimitsPage({ initialTab }: { initialTab?: string
   const firestore = useFirestore();
   const { user } = useUser();
 
-  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+  const isPlatformOwner = isPlatformOwnerEmail(user?.email);
 
   const { limits, bundles, individuals, allItems, remoteDocs, isLoading } = useMarketplaceCatalog({
     includeInactive: true,

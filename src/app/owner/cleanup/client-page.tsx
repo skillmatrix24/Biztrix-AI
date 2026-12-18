@@ -96,13 +96,13 @@ import { sendWhatsAppTemplate, listWhatsAppTemplates } from "@/app/actions/whats
 import { getClientIdToken } from "@/firebase";
 import { MetaTemplateAutomationManager } from "@/components/owner/meta-template-automation-manager";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export default function OwnerCleanupClientPage() {
   const firestore = useFirestore();
   const { user } = useUser();
 
   const isPlatformOwner =
-    user?.email?.toLowerCase() === "skillmatrix24@gmail.com" ||
-    user?.email?.toLowerCase() === "gw7infra@gmail.com" ||
+    isPlatformOwnerEmail(user?.email) ||
     user?.uid === "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2" ||
     user?.uid === "jA4htunMjSVcMBpRuzfSx8yooHC2";
 

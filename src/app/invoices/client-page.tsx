@@ -71,6 +71,7 @@ import { CoreQuotaBanner } from "@/components/quota-upgrade-banner";
 import { useRoleAccess } from "@/hooks/use-role-access";
 import { AccessDeniedCard } from "@/components/ui/access-denied-card";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 type FilterTab = "all" | "due" | "pending" | "generated";
 
 export default function InvoicesAndEWayPage() {
@@ -154,7 +155,7 @@ export default function InvoicesAndEWayPage() {
     const role = String(profile?.role || "").toLowerCase();
     return (
       ["admin", "owner", "manager"].includes(role) ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [profile?.role, user?.email]);
   const isGspConfigured = Boolean(business?.ewayApiConfig?.isConfigured);

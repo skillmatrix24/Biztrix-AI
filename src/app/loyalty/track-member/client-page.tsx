@@ -51,6 +51,7 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { ConfirmationResult } from "firebase/auth";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 type TrackState =
   | "idle"
   | "searching"
@@ -103,7 +104,7 @@ function TrackMemberContent() {
     const role = (userProfile?.role || "").toLowerCase();
     return (
       ["admin", "manager", "staff", "accountant"].includes(role) ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [userProfile, user]);
 

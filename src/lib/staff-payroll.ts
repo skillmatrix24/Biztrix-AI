@@ -1,5 +1,6 @@
 import { format } from "date-fns";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export type AttendanceStatus = "present" | "half-day" | "absent";
 
 export interface StaffMemberLike {
@@ -704,8 +705,7 @@ export function isStaffAdminRole(role?: string | null, email?: string | null): b
   if (["admin", "manager", "owner", "superadmin"].includes(normalizedRole)) {
     return true;
   }
-  const normalizedEmail = (email || "").trim().toLowerCase();
-  return normalizedEmail === "skillmatrix24@gmail.com" || normalizedEmail === "gw7infra@gmail.com";
+  return isPlatformOwnerEmail(email);
 }
 
 export function isPendingStaffMember(staff?: StaffMemberLike | null): boolean {

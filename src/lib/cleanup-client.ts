@@ -18,6 +18,7 @@ import {
 } from "firebase/firestore";
 import { KNOWN_BUSINESS_SUBCOLLECTIONS, computeTenantInactivityDays } from "@/lib/cleanup-audit";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export interface InspectResult {
   success: boolean;
   counts?: Record<string, number>;
@@ -194,10 +195,7 @@ export async function purgeBusinessCompletelyClient(
         for (const uDoc of userSnaps.docs) {
           const uData = uDoc.data();
           const email = String(uData.email || "").toLowerCase();
-          if (
-            email !== "skillmatrix24@gmail.com" &&
-            email !== "gw7infra@gmail.com"
-          ) {
+          if (!isPlatformOwnerEmail(email)) {
             batch.delete(uDoc.ref);
             userDeleteCount++;
           }

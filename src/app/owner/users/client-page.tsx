@@ -82,6 +82,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { bundles, individuals } from "@/app/marketplace/data";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const rolesList = ["owner", "admin", "manager", "staff", "agent", "accountant"];
 
 export default function GlobalUserManagementPage() {
@@ -89,7 +90,7 @@ export default function GlobalUserManagementPage() {
   const { user } = useUser();
 
   const isPlatformOwner =
-    user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+    isPlatformOwnerEmail(user?.email);
 
   const myProfileRef = useMemoFirebase(
     () => (user?.uid ? doc(firestore, "users", user.uid) : null),

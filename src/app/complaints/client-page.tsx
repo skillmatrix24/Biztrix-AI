@@ -69,6 +69,7 @@ import {
   EmptyStatePanel,
 } from "@/components/ui/editorial";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const PRIORITY_CONFIG: Record<string, { label: string; badgeClass: string }> = {
   low: { label: "Normal", badgeClass: "bg-slate-100 text-slate-600 border-slate-200" },
   medium: { label: "Medium", badgeClass: "bg-sky-50 text-sky-700 border-sky-200" },
@@ -125,7 +126,7 @@ export default function ComplaintsAdminPage() {
     return (
       role === "admin" ||
       role === "manager" ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [userProfile, user]);
 

@@ -30,6 +30,7 @@ import { IdentityGate } from "../components/IdentityGate";
 import { OtpNode } from "../components/OtpNode";
 import { TrackFooter } from "../components/TrackFooter";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 type TrackState =
   | "idle"
   | "searching"
@@ -82,7 +83,7 @@ function TrackMemberContent({ businessId }: { businessId: string }) {
     return (
       userProfile.businessId === businessId &&
       (["admin", "manager", "staff", "accountant"].includes(role) ||
-        user?.email?.toLowerCase() === "skillmatrix24@gmail.com")
+        isPlatformOwnerEmail(user?.email))
     );
   }, [userProfile, user, businessId]);
 

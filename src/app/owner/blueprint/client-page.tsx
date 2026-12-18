@@ -29,6 +29,7 @@ import {
   type BlueprintMenuItem,
 } from "@/lib/platform-blueprint";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export default function PlatformBlueprintPage() {
   const { user } = useUser();
   const [selectedGroupId, setSelectedGroupId] = useState<string>("all");
@@ -42,7 +43,7 @@ export default function PlatformBlueprintPage() {
     return initial;
   });
 
-  const isPlatformOwner = user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+  const isPlatformOwner = isPlatformOwnerEmail(user?.email);
 
   const stats = useMemo(() => getBlueprintSummaryStats(SIDEBAR_BLUEPRINT_GROUPS), []);
 

@@ -46,6 +46,7 @@ import { GrowthHacksTab } from "./components/GrowthHacksTab";
 import { ActivityLogTab } from "./components/ActivityLogTab";
 import { ReferencesHubTab } from "./components/ReferencesHubTab";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export default function LoyaltyDashboardPage() {
   const firestore = useFirestore();
   const { user } = useUser();
@@ -61,7 +62,7 @@ export default function LoyaltyDashboardPage() {
 
   const isAdmin = useMemo(() => {
     const role = (profile?.role || "").toLowerCase();
-    return role === "admin" || role === "manager" || user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+    return role === "admin" || role === "manager" || isPlatformOwnerEmail(user?.email);
   }, [profile, user]);
 
   const businessRef = useMemoFirebase(

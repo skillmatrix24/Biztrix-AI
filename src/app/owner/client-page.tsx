@@ -75,6 +75,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { useMarketplaceCatalog } from "@/hooks/use-marketplace-catalog";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 export default function OwnerOverviewPage() {
   const firestore = useFirestore();
   const { user } = useUser();
@@ -82,7 +83,7 @@ export default function OwnerOverviewPage() {
   const faviconInputRef = useRef<HTMLInputElement>(null);
 
   const isPlatformOwner =
-    user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+    isPlatformOwnerEmail(user?.email);
 
   const globalBrandingRef = useMemoFirebase(
     () => doc(firestore, "system", "config", "branding", "main"),

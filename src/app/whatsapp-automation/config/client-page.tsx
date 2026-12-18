@@ -38,6 +38,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { sendWhatsAppTemplate, listWhatsAppTemplates, saveWhatsAppConfigAction } from "@/app/actions/whatsapp-actions";
 import { getClientIdToken } from "@/firebase";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const LANGUAGES = [
   { id: "en_IN", label: "English (India)" },
   { id: "en_US", label: "English (US)" },
@@ -70,7 +71,7 @@ export default function WhatsAppConfigPage() {
   );
   const { data: business, isLoading: isBizLoading } = useDoc<any>(businessRef);
 
-  const isAdmin = userProfile?.role === "admin" || user?.email?.toLowerCase() === "skillmatrix24@gmail.com";
+  const isAdmin = userProfile?.role === "admin" || isPlatformOwnerEmail(user?.email);
 
   const waConfig = business?.whatsappApiConfig || {
     provider: "Meta Cloud API",

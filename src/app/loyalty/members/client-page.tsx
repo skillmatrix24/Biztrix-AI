@@ -119,6 +119,7 @@ import {
 import { getClientIdToken } from "@/firebase";
 import { calculateGST } from "@/lib/mock-db";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const TIERS_LIST = ["Silver", "Gold", "Platinum", "VIP", "Elite", "Legend"];
 const MEMBERSHIP_TYPES = ["Monthly", "Quarterly", "Yearly", "Lifetime", "Trial"];
 const REGISTRATION_TYPES = ["Online", "Manual", "Gifted", "Discounted"];
@@ -224,7 +225,7 @@ export default function MembershipsPage() {
     return (
       userProfile?.businessId === businessId &&
       (["admin", "manager", "staff", "agent", "accountant"].includes(role) ||
-        user?.email?.toLowerCase() === "skillmatrix24@gmail.com")
+        isPlatformOwnerEmail(user?.email))
     );
   }, [userProfile, user, businessId]);
 

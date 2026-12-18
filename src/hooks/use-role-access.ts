@@ -12,6 +12,7 @@ import {
   type RbacDeepRules
 } from "@/lib/staff-payroll";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const SIMULATION_STORAGE_KEY = "biztrix_simulated_role";
 const SIMULATION_EVENT = "biztrix_role_simulation_change";
 
@@ -89,8 +90,7 @@ export function useRoleAccess(): RoleAccessState {
   }, [userProfile?.role]);
 
   const isPlatformOwner = useMemo(() => {
-    const email = user?.email?.toLowerCase();
-    return email === "skillmatrix24@gmail.com" || email === "gw7infra@gmail.com";
+    return isPlatformOwnerEmail(user?.email);
   }, [user?.email]);
 
   const isBusinessOwner = useMemo(() => {

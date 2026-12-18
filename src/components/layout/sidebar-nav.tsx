@@ -84,6 +84,7 @@ import { useRoleAccess } from "@/hooks/use-role-access";
 import { doc } from "firebase/firestore";
 import { differenceInDays, parseISO } from "date-fns";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 // Fallback logic for when icon components are not found
 const UserCheckIcon = Users;
 
@@ -198,7 +199,7 @@ export function SidebarNav() {
   const { data: globalBranding } = useDoc<any>(globalBrandingRef);
 
   const { limits } = useMarketplaceCatalog();
-  const isPlatformOwner = user?.email?.toLowerCase() === 'skillmatrix24@gmail.com'; 
+  const isPlatformOwner = isPlatformOwnerEmail(user?.email); 
   const activeAddonIds = useMemo(() => business?.activeAddonIds || [], [business]);
   
   const roleAccess = useRoleAccess();

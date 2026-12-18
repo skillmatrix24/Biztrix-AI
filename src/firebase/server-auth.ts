@@ -12,15 +12,8 @@ export interface AuthTenantResult {
   error?: string;
 }
 
-export const PLATFORM_OWNER_EMAILS = [
-  "skillmatrix24@gmail.com",
-  "gw7infra@gmail.com",
-];
-
-export const PLATFORM_OWNER_UIDS = [
-  "sEM5J1HuMCW8RbBTbvnJ5EwaDYA2",
-  "jA4htunMjSVcMBpRuzfSx8yooHC2",
-];
+import { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS } from '@/lib/platform-owner';
+export { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS };
 
 /**
  * Hardened Server-Side Authentication & Tenant Isolation Engine

@@ -90,6 +90,7 @@ import {
 } from "firebase/firestore";
 import Link from "next/link";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const STAGES = [
   {
     id: "new",
@@ -172,7 +173,7 @@ export default function RealEstateLeadsPage() {
     const role = (userProfile?.role || "").toLowerCase();
     return (
       role === "admin" ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [userProfile, user]);
 

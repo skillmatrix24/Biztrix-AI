@@ -15,6 +15,7 @@ import {
   type PublicEWayApiConfig,
 } from "./eway-bill";
 
+import { PLATFORM_OWNER_EMAILS as OWNER_EMAILS } from "@/lib/platform-owner";
 export interface GspPrivateSecrets {
   provider: GspProviderId;
   environment: GspEnvironment;
@@ -46,7 +47,7 @@ export interface AuthBusinessFailure {
   message: string;
 }
 
-const PLATFORM_OWNER_EMAILS = new Set(["skillmatrix24@gmail.com", "gw7infra@gmail.com"]);
+const PLATFORM_OWNER_EMAILS = new Set(OWNER_EMAILS);
 
 function shouldUseRestFallback(err: unknown): boolean {
   if (isPermissionDeniedError(err)) return true;

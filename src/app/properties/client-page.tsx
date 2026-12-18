@@ -106,6 +106,7 @@ import {
 } from "firebase/firestore";
 import Link from "next/link";
 
+import { isPlatformOwnerEmail } from "@/lib/platform-owner";
 const PRODUCT_OPTIONS = ["Khet", "Plot", "Building", "Farmhouse", "Chukta"];
 
 function ModalSectionHeader({
@@ -146,7 +147,7 @@ export default function PropertyManagementPage() {
     const role = (userProfile?.role || "").toLowerCase();
     return (
       role === "admin" ||
-      user?.email?.toLowerCase() === "skillmatrix24@gmail.com"
+      isPlatformOwnerEmail(user?.email)
     );
   }, [userProfile, user]);
 
