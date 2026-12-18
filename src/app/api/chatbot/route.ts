@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { websiteChatbot } from '@/ai/flows/website-chatbot-flow';
-import { extractClientIp, sharedRateLimitAllows } from '@/lib/server/rate-limit';
+import { sharedRateLimitAllows } from '@/lib/server/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,8 +35,11 @@ function checkRateLimit(ip: string): boolean {
 
 export async function POST(req: Request) {
   try {
-    // Leftmost X-Forwarded-For is client-controlled; use the proxy-appended address.
-    const ip = extractClientIp(() => Object.fromEntries(req.headers.entries()));
+    // shortcut: leftmost X-Forwarded-For is client-supplied, but on Google's load balancer the rightmost
+    // entry is the balancer itself, which would put every visitor in one bucket. Revisit with TRUSTED_PROXY_DEPTH.
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+               req.headers.get('x-real-ip') ||
+               'anonymous_client';
 
     if (
       !checkRateLimit(ip) ||

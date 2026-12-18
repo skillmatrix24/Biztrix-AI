@@ -171,6 +171,7 @@ export async function executeComprehensiveMigrationAndPurgeAction(options?: {
         }
 
         let hasNewData = false;
+        const pendingPurges: Array<() => Promise<unknown>> = [];
         const newPrivateEntry: Record<string, any> = { ...privGwData };
 
         for (const gDoc of gwSnaps.docs) {
@@ -204,15 +205,19 @@ export async function executeComprehensiveMigrationAndPurgeAction(options?: {
               if (apiSec) deletes.apiSecret = FieldValue.delete();
               if (webSec) deletes.webhookSecret = FieldValue.delete();
               if (Object.keys(deletes).length > 0) {
-                await gDoc.ref.update(deletes);
-                summary.payments.purged++;
+                pendingPurges.push(() => gDoc.ref.update(deletes));
               }
             }
           }
         }
 
+        // Save the private copy first; only then delete the public secrets, so a failure never loses them.
         if (hasNewData && !dryRun) {
           await privGwRef.set(newPrivateEntry, { merge: true });
+        }
+        for (const purge of pendingPurges) {
+          await purge();
+          summary.payments.purged++;
         }
       }
 

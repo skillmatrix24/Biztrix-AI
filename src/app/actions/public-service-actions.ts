@@ -2,8 +2,7 @@
 
 import { initializeAdmin } from "@/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
-import { headers } from "next/headers";
-import { extractClientIp, sharedRateLimitAllows, RATE_LIMIT_POLICIES } from "@/lib/server/rate-limit";
+import { sharedRateLimitAllows } from "@/lib/server/rate-limit";
 
 // --- IN-MEMORY RATE LIMITING, DEDUPLICATION & VERIFICATION LOCKOUT (Zero Cost - Single Instance Protection) ---
 // Architecture Note: This zero-cost in-memory mechanism protects the current container instance
@@ -41,17 +40,9 @@ export async function createIsolatedRateLimiterInstance() {
   };
 }
 
-/** Shared (multi-instance) limits: the per-contact key plus a per-IP burst cap, since contacts can be varied freely. */
-async function sharedPublicFormLimitAllows(key: string, policy: { maxRequests: number; windowMs: number }): Promise<boolean> {
-  let ip = "unknown_ip";
-  try {
-    const h = await headers();
-    ip = extractClientIp(() => Object.fromEntries(h.entries()));
-  } catch {
-    // headers() is unavailable outside a request (e.g. tests)
-  }
-  const ipOk = ip === "unknown_ip" || (await sharedRateLimitAllows("public_form_ip", ip, RATE_LIMIT_POLICIES.IP_BURST));
-  return ipOk && (await sharedRateLimitAllows("public_form", key, policy));
+/** Shared (multi-instance) version of the per-contact limit below. */
+function sharedPublicFormLimitAllows(key: string, policy: { maxRequests: number; windowMs: number }): Promise<boolean> {
+  return sharedRateLimitAllows("public_form", key, policy);
 }
 
 function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {

@@ -2,7 +2,7 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { initializeAdmin } from '@/firebase/admin';
-import { settleRazorpayPayment } from '@/lib/server/razorpay-settlement';
+import { settleRazorpayPayment, safeEqual } from '@/lib/server/razorpay-settlement';
 
 /**
  * Razorpay Webhook Handler
@@ -54,11 +54,7 @@ export async function POST(request: Request) {
       .update(rawBody)
       .digest('hex');
 
-    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    const signatureBuf = Buffer.from(signature || '', 'utf8');
-    const isMatch =
-      expectedBuf.length === signatureBuf.length &&
-      crypto.timingSafeEqual(expectedBuf, signatureBuf);
+    const isMatch = safeEqual(expectedSignature, signature || '');
 
     if (!isMatch) {
       console.warn(`[Webhook] Invalid signature for business ${businessId}`);

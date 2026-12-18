@@ -162,3 +162,43 @@ test('[DRY RUN] Tenant simulation verifies idempotent credential discovery witho
     (db as any).collection = origCollection;
   }
 });
+
+test('[LIVE] Gateway secrets are never deleted when saving the private copy fails', async () => {
+  const { db } = initializeAdmin();
+  const origCollection = db.collection.bind(db);
+  let publicSecretDeleted = false;
+
+  const gatewayDoc = {
+    id: 'gw1',
+    data: () => ({ apiSecret: 'live_secret' }),
+    ref: { update: async () => { publicSecretDeleted = true; } },
+  };
+  const bizDoc = { id: 'biz_1', data: () => ({ name: 'Shop' }), ref: { update: async () => {} } };
+
+  (db as any).collection = (name: string) => {
+    if (name === 'businesses') {
+      return {
+        get: async () => ({ docs: [bizDoc] }),
+        doc: () => ({
+          collection: (sub: string) => ({
+            get: async () => ({ empty: sub !== 'paymentGatewayConfigs', docs: sub === 'paymentGatewayConfigs' ? [gatewayDoc] : [] }),
+            doc: () => ({
+              get: async () => ({ exists: false, data: () => ({}) }),
+              set: async () => { throw new Error('write failed'); },
+            }),
+          }),
+        }),
+      };
+    }
+    if (name === 'publicBusinesses') return { doc: () => ({ get: async () => ({ exists: true }) }) };
+    return origCollection(name);
+  };
+
+  try {
+    const res = await asPlatformOwner(() => executeComprehensiveMigrationAndPurgeAction({ idToken: 'owner_token', dryRun: false }));
+    assert.equal(res.success, false, 'failed private write must surface as an error');
+    assert.equal(publicSecretDeleted, false, 'public secret must survive a failed private write');
+  } finally {
+    (db as any).collection = origCollection;
+  }
+});
