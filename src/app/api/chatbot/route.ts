@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { websiteChatbot } from '@/ai/flows/website-chatbot-flow';
+import { extractClientIp, sharedRateLimitAllows } from '@/lib/server/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,11 +35,13 @@ function checkRateLimit(ip: string): boolean {
 
 export async function POST(req: Request) {
   try {
-    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 
-               req.headers.get('x-real-ip') || 
-               'anonymous_client';
+    // Leftmost X-Forwarded-For is client-controlled; use the proxy-appended address.
+    const ip = extractClientIp(() => Object.fromEntries(req.headers.entries()));
 
-    if (!checkRateLimit(ip)) {
+    if (
+      !checkRateLimit(ip) ||
+      !(await sharedRateLimitAllows('chatbot_ip', ip, { maxRequests: MAX_REQUESTS_PER_WINDOW, windowMs: RATE_LIMIT_WINDOW_MS }))
+    ) {
       return NextResponse.json(
         { content: "Aapne kaafi sawal pooch liye hain. Kripya 2 minute baad dubara try karein." },
         { status: 429 }

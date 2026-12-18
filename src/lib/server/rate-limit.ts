@@ -393,3 +393,14 @@ export async function verifyOtpDispatchAllowed(options: {
 
   return phoneResult;
 }
+
+/**
+ * Multi-instance limit layered on top of per-instance in-memory limits.
+ * shortcut: allows everything until RATE_LIMIT_HMAC_SECRET is configured, so public forms and the
+ * chatbot keep working on deployments that have not set the secret yet; remove once it is set everywhere.
+ */
+export async function sharedRateLimitAllows(dimension: string, identifier: string, policy: RateLimitPolicy): Promise<boolean> {
+  if (!process.env.RATE_LIMIT_HMAC_SECRET) return true;
+  const res = await evaluateRateLimit({ dimension, identifier, policy, failClosed: false });
+  return res.allowed;
+}

@@ -2,6 +2,8 @@
 
 import { initializeAdmin } from "@/firebase/admin";
 import { FieldValue } from "firebase-admin/firestore";
+import { headers } from "next/headers";
+import { extractClientIp, sharedRateLimitAllows, RATE_LIMIT_POLICIES } from "@/lib/server/rate-limit";
 
 // --- IN-MEMORY RATE LIMITING, DEDUPLICATION & VERIFICATION LOCKOUT (Zero Cost - Single Instance Protection) ---
 // Architecture Note: This zero-cost in-memory mechanism protects the current container instance
@@ -37,6 +39,19 @@ export async function createIsolatedRateLimiterInstance() {
     },
     clear: () => localMap.clear(),
   };
+}
+
+/** Shared (multi-instance) limits: the per-contact key plus a per-IP burst cap, since contacts can be varied freely. */
+async function sharedPublicFormLimitAllows(key: string, policy: { maxRequests: number; windowMs: number }): Promise<boolean> {
+  let ip = "unknown_ip";
+  try {
+    const h = await headers();
+    ip = extractClientIp(() => Object.fromEntries(h.entries()));
+  } catch {
+    // headers() is unavailable outside a request (e.g. tests)
+  }
+  const ipOk = ip === "unknown_ip" || (await sharedRateLimitAllows("public_form_ip", ip, RATE_LIMIT_POLICIES.IP_BURST));
+  return ipOk && (await sharedRateLimitAllows("public_form", key, policy));
 }
 
 function checkRateLimit(key: string, maxRequests: number, windowMs: number): boolean {
@@ -1000,7 +1015,10 @@ export async function submitPublicFeedbackAction(input: {
   }
 
   const rateLimitKey = `fb:${cleanBizId}:${cleanContact || cleanName}`;
-  if (!checkRateLimit(rateLimitKey, 10, 5 * 60 * 1000)) {
+  if (
+    !checkRateLimit(rateLimitKey, 10, 5 * 60 * 1000) ||
+    !(await sharedPublicFormLimitAllows(rateLimitKey, { maxRequests: 10, windowMs: 5 * 60 * 1000 }))
+  ) {
     return { success: false, error: "Too many submissions. Please wait a few minutes before submitting again." };
   }
 
@@ -1124,7 +1142,10 @@ export async function submitPublicComplaintAction(input: {
   }
 
   const rateLimitKey = `comp:${cleanBizId}:${cleanPhone}`;
-  if (!checkRateLimit(rateLimitKey, 5, 10 * 60 * 1000)) {
+  if (
+    !checkRateLimit(rateLimitKey, 5, 10 * 60 * 1000) ||
+    !(await sharedPublicFormLimitAllows(rateLimitKey, { maxRequests: 5, windowMs: 10 * 60 * 1000 }))
+  ) {
     return { success: false, error: "Too many ticket submissions. Please wait before creating another ticket." };
   }
 
