@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestAutomationSequenceAction } from "@/app/actions/ai-actions";
 import { useState, useMemo, useEffect } from "react";
 import {
   Zap,
@@ -46,7 +47,7 @@ import {
 import { collection, doc, query, orderBy, serverTimestamp } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { suggestAutomationSequence } from "@/ai/flows/suggest-automation-sequence";
+
 import { listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
 import { getClientIdToken } from "@/firebase";
 
@@ -171,7 +172,7 @@ export default function LoyaltyAutomationPage() {
     if (!businessId) return;
     setIsAiLoading((prev) => ({ ...prev, [typeId]: true }));
     try {
-      const result = await suggestAutomationSequence({
+      const result = await suggestAutomationSequenceAction(await getClientIdToken(), {
         businessName: business?.name || "Biztrix Store",
         ruleType: typeId,
       });

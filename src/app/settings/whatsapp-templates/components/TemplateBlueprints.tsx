@@ -1,5 +1,7 @@
 "use client";
 
+import { suggestAutomationTemplateAction } from "@/app/actions/ai-actions";
+import { getClientIdToken } from "@/firebase";
 import React, { useState, useMemo } from "react";
 import {
   Search,
@@ -33,7 +35,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
-import { suggestAutomationTemplate } from "@/ai/flows/suggest-automation-template";
+
 
 const STATIC_BLUEPRINTS = [
   {
@@ -119,7 +121,7 @@ export function TemplateBlueprints({ business, onUse }: TemplateBlueprintsProps)
     }
     setIsAiLoading(true);
     try {
-      const result = await suggestAutomationTemplate({
+      const result = await suggestAutomationTemplateAction(await getClientIdToken(), {
         businessName: business?.name || "Our Store",
         ruleType:
           aiGoal +

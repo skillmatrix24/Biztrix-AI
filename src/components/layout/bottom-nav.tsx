@@ -2,6 +2,7 @@
 "use client";
 
 import { useMemo, useState, useCallback } from "react";
+import { isModuleUnlocked } from "@/lib/module-entitlement";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { 
@@ -176,10 +177,7 @@ export function BottomNav() {
       }
       return false;
     }
-    if ((business?.status || "").toLowerCase() === "pro") return false;
-    const isSuiteActive = item.suiteId && activeAddonIds.includes(item.suiteId);
-    const isAddonActive = item.addonId && activeAddonIds.includes(item.addonId);
-    return !isSuiteActive && !isAddonActive;
+    return !isModuleUnlocked(activeAddonIds, business?.status, item);
   }, [activeAddonIds, limits, business, isAdmin, isSimulating, isAgent, effectiveRole]);
 
   const { footerItems, moreItems } = useMemo(() => {

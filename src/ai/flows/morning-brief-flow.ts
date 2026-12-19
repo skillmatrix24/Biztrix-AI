@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Biztrix AI Morning Brief Flow.
  * Generates a strategic start-of-day summary based on all active business modules.
@@ -142,6 +141,3 @@ Return ONLY valid JSON matching the schema structure.`;
   };
 }
 
-export async function getMorningBriefLegacy(input: MorningBriefInput): Promise<MorningBriefOutput> {
-  return getMorningBrief(input);
-}

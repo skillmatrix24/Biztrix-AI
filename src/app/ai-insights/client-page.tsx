@@ -1,6 +1,7 @@
 
 "use client";
 
+import { advisorChatAction, generatePricingSuggestionsAction, optimizeStockReorderAction } from "@/app/actions/ai-actions";
 import { useState, useMemo, useRef, useEffect } from "react";
 import Link from "next/link";
 import { 
@@ -41,15 +42,9 @@ import { PageHeader, SectionCard } from "@/components/ui/editorial";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { 
-  generatePricingSuggestions, 
-  GeneratePricingSuggestionsOutput 
-} from "@/ai/flows/generate-pricing-suggestions";
-import { 
-  optimizeStockReorder, 
-  OptimizeStockReorderOutput 
-} from "@/ai/flows/optimize-stock-reorder";
-import { advisorChat } from "@/ai/flows/advisor-chat-flow";
+import type { GeneratePricingSuggestionsOutput } from "@/ai/flows/generate-pricing-suggestions";
+import type { OptimizeStockReorderOutput } from "@/ai/flows/optimize-stock-reorder";
+
 import { Product, Lead } from "@/lib/mock-db";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -65,7 +60,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { useFirestore, useCollection, useMemoFirebase, useUser, addDocumentNonBlocking, useDoc } from "@/firebase";
+import { useFirestore, useCollection, useMemoFirebase, useUser, addDocumentNonBlocking, useDoc, getClientIdToken } from "@/firebase";
 import { collection, query, where, orderBy, Timestamp, serverTimestamp, doc, limit } from "firebase/firestore";
 
 const trendData = [
@@ -173,7 +168,7 @@ export default function AIInsightsPage() {
     }
     setPricingLoading(true);
     try {
-      const result = await generatePricingSuggestions({
+      const result = await generatePricingSuggestionsAction(await getClientIdToken(), {
         businessGoal: 'maximize profit',
         inventoryData: productList.map(p => ({
           productName: p.name,
@@ -199,7 +194,7 @@ export default function AIInsightsPage() {
     }
     setStockLoading(true);
     try {
-      const result = await optimizeStockReorder({
+      const result = await optimizeStockReorderAction(await getClientIdToken(), {
         analysisPeriodDays: 30,
         historicalSales: [], 
         products: productList.map(p => ({
@@ -236,7 +231,7 @@ export default function AIInsightsPage() {
 
     try {
       // 2. Call Real Genkit AI Flow with context
-      const aiResponse = await advisorChat({
+      const aiResponse = await advisorChatAction(await getClientIdToken(), {
         message: text,
         context: {
           products: productList.map(p => ({ name: p.name, stock: p.stock, price: p.price, minThreshold: p.minThreshold })),

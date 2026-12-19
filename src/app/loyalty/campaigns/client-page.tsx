@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestCampaignAction } from "@/app/actions/ai-actions";
 import { useState, useMemo } from "react";
 import {
   MessageSquare,
@@ -70,14 +71,13 @@ import {
   useDoc,
   addDocumentNonBlocking,
   updateDocumentNonBlocking,
-  deleteDocumentNonBlocking,
-} from "@/firebase";
+  deleteDocumentNonBlocking, getClientIdToken } from "@/firebase";
 import { collection, query, orderBy, doc, serverTimestamp } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { format } from "date-fns";
-import { suggestCampaign } from "@/ai/flows/suggest-loyalty-campaign-flow";
+
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 
@@ -265,7 +265,7 @@ export default function LoyaltyCampaignsPage() {
     setIsAiLoading(true);
     try {
       const selectedCoupon = coupons.find((c) => c.id === formData.couponId);
-      const result = await suggestCampaign({
+      const result = await suggestCampaignAction(await getClientIdToken(), {
         businessName: business?.name || profile?.businessName || "Biztrix Store",
         segment: SEGMENTS.find((s) => s.id === formData.segment)?.label || "Customers",
         goal: formData.title,

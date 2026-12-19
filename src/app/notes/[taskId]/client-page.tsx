@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestTaskStepsAction } from "@/app/actions/ai-actions";
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
   CheckCircle2,
@@ -56,13 +57,12 @@ import {
   updateDocumentNonBlocking,
   deleteDocumentNonBlocking,
   addDocumentNonBlocking,
-  useCollection,
-} from "@/firebase";
+  useCollection, getClientIdToken } from "@/firebase";
 import { doc, serverTimestamp, collection, query, where, orderBy } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { suggestTaskSteps } from "@/ai/flows/suggest-task-steps";
+
 import { format } from "date-fns";
 import { PageHeader, SectionCard } from "@/components/ui/editorial";
 import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
@@ -216,7 +216,7 @@ export default function TaskDetailPage(props: { params: { taskId: string } }) {
   const handleAiSuggest = async () => {
     setIsAiLoading(true);
     try {
-      const result = await suggestTaskSteps({
+      const result = await suggestTaskStepsAction(await getClientIdToken(), {
         taskTitle: task.title,
         businessType: "General Business",
       });

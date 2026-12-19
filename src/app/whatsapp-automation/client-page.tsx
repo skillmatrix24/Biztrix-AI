@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestAutomationTemplateAction } from "@/app/actions/ai-actions";
 import { useState, useEffect, useRef } from "react";
 import {
   SmartphoneNfc,
@@ -72,12 +73,11 @@ import {
   updateDocumentNonBlocking,
   addDocumentNonBlocking,
   deleteDocumentNonBlocking,
-  setDocumentNonBlocking,
-} from "@/firebase";
+  setDocumentNonBlocking, getClientIdToken } from "@/firebase";
 import { collection, doc, query, orderBy, serverTimestamp } from "firebase/firestore";
 import Link from "next/link";
 import { format } from "date-fns";
-import { suggestAutomationTemplate } from "@/ai/flows/suggest-automation-template";
+
 
 type ButtonAction = {
   id: string;
@@ -257,7 +257,7 @@ export default function WhatsAppAutomationPage() {
     if (!trigger) return;
     setIsAiLoading(true);
     try {
-      const result = await suggestAutomationTemplate({
+      const result = await suggestAutomationTemplateAction(await getClientIdToken(), {
         businessName: business?.name || profile?.businessName || "Our Store",
         ruleType: trigger.type,
       });

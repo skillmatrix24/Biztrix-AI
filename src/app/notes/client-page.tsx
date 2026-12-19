@@ -1,6 +1,7 @@
 
 "use client";
 
+import { advisorChatAction } from "@/app/actions/ai-actions";
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { 
@@ -87,8 +88,7 @@ import {
   addDocumentNonBlocking, 
   updateDocumentNonBlocking, 
   deleteDocumentNonBlocking, 
-  useDoc 
-} from "@/firebase";
+  useDoc, getClientIdToken } from "@/firebase";
 import { collection, doc, query, orderBy, serverTimestamp, where, Timestamp } from "firebase/firestore";
 import { 
   DropdownMenu, 
@@ -110,7 +110,7 @@ import {
   Pie
 } from "recharts";
 import { format } from "date-fns";
-import { advisorChat } from "@/ai/flows/advisor-chat-flow";
+
 import { useRouter, useSearchParams } from "next/navigation";
 
 const STATUS_COLUMNS: { id: 'pending' | 'in-progress' | 'completed'; label: string; color: string; bg: string }[] = [
@@ -284,7 +284,7 @@ export default function TaskManagerPage() {
     setIsTyping(true);
 
     try {
-      const response = await advisorChat({
+      const response = await advisorChatAction(await getClientIdToken(), {
         message: input,
         context: {
           tasks: taskList.map(t => ({ title: t.title, status: t.status, priority: t.priority, assignedName: t.assignedName })),

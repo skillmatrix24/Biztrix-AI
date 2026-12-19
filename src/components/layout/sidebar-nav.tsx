@@ -85,6 +85,7 @@ import { doc } from "firebase/firestore";
 import { differenceInDays, parseISO } from "date-fns";
 
 import { isPlatformOwnerEmail } from "@/lib/platform-owner";
+import { isModuleUnlocked } from "@/lib/module-entitlement";
 // Fallback logic for when icon components are not found
 const UserCheckIcon = Users;
 
@@ -270,15 +271,7 @@ export function SidebarNav() {
       }
       return isTrialExpired ? 'expired' : 'active';
     }
-    const isMasterEnterpriseActive = activeAddonIds.includes('suite_enterprise');
-    const isComboActive =
-      (activeAddonIds.includes('suite_ecommerce') && (suiteId === 'suite_growth' || addonId === 'feat_store' || addonId === 'feat_whatsapp' || addonId === 'feat_marketing_roi' || addonId === 'feat_scan')) ||
-      (activeAddonIds.includes('suite_operations') && (addonId === 'feat_staff' || addonId === 'feat_tasks' || addonId === 'feat_payments')) ||
-      (activeAddonIds.includes('suite_finance') && (addonId === 'feat_accounting' || addonId === 'feat_eway_gst' || addonId === 'feat_billing_pro' || addonId === 'feat_scan'));
-
-    const isSuiteActive = suiteId && activeAddonIds.includes(suiteId);
-    const isAddonActive = (addonId && activeAddonIds.includes(addonId)) || (altAddonId && activeAddonIds.includes(altAddonId));
-    if (isMasterEnterpriseActive || isSuiteActive || isAddonActive || isComboActive || (business?.status || '').toLowerCase() === 'pro') {
+    if (isModuleUnlocked(activeAddonIds, business?.status, { suiteId, addonId, altAddonId })) {
       return isTrialExpired ? 'expired' : 'active';
     }
     return 'locked';

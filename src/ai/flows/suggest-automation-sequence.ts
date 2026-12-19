@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview AI Flow for generating multi-step loyalty engagement sequences.
  * 

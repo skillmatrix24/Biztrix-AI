@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview AI Flow for suggesting marketplace modules to business owners.
  * Analyzes current active modules and business context to provide upsell strategies.

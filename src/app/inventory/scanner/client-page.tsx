@@ -1,6 +1,8 @@
 
 "use client";
 
+import { scanBillAction } from "@/app/actions/ai-actions";
+import { getClientIdToken } from "@/firebase";
 import { useState, useRef } from "react";
 import {
   Camera,
@@ -34,7 +36,7 @@ import { PageHeader, SectionCard } from "@/components/ui/editorial";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import { scanBill } from "@/ai/flows/scan-bill-flow";
+
 
 type ScannerState = "idle" | "uploading" | "scanning" | "review" | "success";
 
@@ -77,7 +79,7 @@ export default function SmartScannerPage() {
 
       try {
         setState("scanning");
-        const result = await scanBill({ photoDataUri: dataUri });
+        const result = await scanBillAction(await getClientIdToken(), { photoDataUri: dataUri });
 
         setExtractedVendor(result.vendorName);
         setBillTotal(result.totalAmount);

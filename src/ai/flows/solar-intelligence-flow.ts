@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview Solar Intelligence AI Agent.
  * Analyzes solar operational metrics to provide strategic growth insights.

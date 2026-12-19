@@ -1,5 +1,6 @@
 "use client";
 
+import { getMorningBriefAction } from "@/app/actions/ai-actions";
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { format } from "date-fns";
 import { Loader2 } from "lucide-react";
@@ -9,10 +10,9 @@ import {
   useDoc,
   useMemoFirebase,
   useCollection,
-  useUser,
-} from "@/firebase";
+  useUser, getClientIdToken } from "@/firebase";
 import { collection, doc, query, where, orderBy, limit } from "firebase/firestore";
-import { getMorningBrief, MorningBriefOutput } from "@/ai/flows/morning-brief-flow";
+import type { MorningBriefOutput } from "@/ai/flows/morning-brief-flow";
 import { AllInOneReportDashboard } from "@/components/dashboard/AllInOneReportDashboard";
 import { StaffSelfServiceDashboard } from "@/components/dashboard/StaffSelfServiceDashboard";
 import {
@@ -378,7 +378,7 @@ export default function AICommandDashboard() {
     if (!isProfileValid || !business || !visibleSections.canViewExecutiveBrief) return;
     setIsBriefLoading(true);
     try {
-      const result = await getMorningBrief({
+      const result = await getMorningBriefAction(await getClientIdToken(), {
         businessName: business.name,
         userName: userProfile?.name,
         activeAddonIds,

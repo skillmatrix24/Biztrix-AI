@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview AI Flow for Analyzing Loyalty Behavior & Customer Churn.
  * Generates scores and segments based on customer transaction and membership data.

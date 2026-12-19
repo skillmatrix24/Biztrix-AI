@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestCampaignAction } from "@/app/actions/ai-actions";
 import { useState, useMemo, useEffect } from "react";
 import {
   Zap,
@@ -64,7 +65,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { format, isAfter, parseISO } from "date-fns";
-import { suggestCampaign } from "@/ai/flows/suggest-loyalty-campaign-flow";
+
 import { listWhatsAppTemplates, sendWhatsAppTemplate } from "@/app/actions/whatsapp-actions";
 import { getClientIdToken } from "@/firebase";
 
@@ -190,7 +191,7 @@ export default function CampaignHubPage() {
     setIsAiLoading(true);
     try {
       const selectedGroup = (groups || []).find((g) => g.id === formData.targetGroupId);
-      const result = await suggestCampaign({
+      const result = await suggestCampaignAction(await getClientIdToken(), {
         businessName: business?.name || "Our Store",
         segment: selectedGroup?.name || "All Customers",
         goal: formData.title,

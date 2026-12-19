@@ -29,6 +29,9 @@ import { isAuthPathname, isStandaloneFullPageRoute } from '@/lib/responsive-shel
 import { useRoleAccess } from '@/hooks/use-role-access';
 import { getModuleForRoute } from '@/lib/staff-payroll';
 import { AccessDeniedCard } from '@/components/ui/access-denied-card';
+import { ModuleLockedCard } from '@/components/billing/module-locked-card';
+import { isModuleUnlocked, paidModuleForRoute } from '@/lib/module-entitlement';
+import { isPlatformOwnerEmail } from '@/lib/platform-owner';
 
 function LayoutContent({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -76,6 +79,13 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
     businessId ? doc(firestore, 'businesses', businessId) : null
   , [firestore, businessId]);
   const { data: business } = useDoc<any>(businessRef);
+
+  // Paid modules are locked on the page itself, not only hidden in the sidebar.
+  const lockedModule = useMemo(() => {
+    const req = paidModuleForRoute(pathname);
+    if (!req || !business || isPlatformOwnerEmail(user?.email)) return null;
+    return isModuleUnlocked(business.activeAddonIds || [], business.status, req) ? null : req.moduleId;
+  }, [pathname, business, user?.email]);
 
   const globalBrandingRef = useMemoFirebase(() => 
     isActuallyLoggedIn ? doc(firestore, 'system', 'config', 'branding', 'main') : null
@@ -258,7 +268,9 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           <main className="flex-1 px-3.5 py-4 sm:px-5 sm:py-5 md:p-6 lg:p-8 w-full max-w-[1600px] mx-auto overflow-x-hidden pb-28 md:pb-10">
             {business?.bannerConfig && <DevelopmentBanner config={business.bannerConfig} />}
             <BillingStatusBanner businessId={businessId} />
-            {isCurrentRouteDenied && currentRouteModule ? (
+            {lockedModule ? (
+              <ModuleLockedCard moduleId={lockedModule} />
+            ) : isCurrentRouteDenied && currentRouteModule ? (
               <AccessDeniedCard
                 moduleName={currentRouteModule}
                 roleName={activeRole}

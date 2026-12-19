@@ -1,5 +1,6 @@
 "use client";
 
+import { analyzeLoyaltyAction } from "@/app/actions/ai-actions";
 import { useState, useMemo, useEffect, useTransition } from "react";
 import { 
   Users, 
@@ -118,12 +119,11 @@ import {
   useUser, 
   useDoc,
   commitBatchNonBlocking,
-  updateDocumentNonBlocking
-} from "@/firebase";
+  updateDocumentNonBlocking, getClientIdToken } from "@/firebase";
 import { collection, doc, query, limit, orderBy, writeBatch, serverTimestamp } from "firebase/firestore";
 import Link from "next/link";
 import { format } from "date-fns";
-import { analyzeLoyalty, LoyaltyIntelligenceOutput } from "@/ai/flows/loyalty-intelligence-flow";
+import type { LoyaltyIntelligenceOutput } from "@/ai/flows/loyalty-intelligence-flow";
 import { CustomerImportDialog } from "./components/CustomerImportDialog";
 import {
   exportCustomersToExcel,
@@ -622,7 +622,7 @@ export default function CustomersPage() {
     setIsAiLoading(true);
     try {
       const metrics = customerStats || getCustomerMetrics(selectedCustomer);
-      const result = await analyzeLoyalty({
+      const result = await analyzeLoyaltyAction(await getClientIdToken(), {
         customerName: selectedCustomer.name,
         stats: {
           totalSpent: metrics.totalPaidAmount || metrics.totalSpent || 5000,

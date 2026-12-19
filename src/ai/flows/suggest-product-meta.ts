@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview AI flow for suggesting HSN Code, GST Rate, and Category based on product name.
  *

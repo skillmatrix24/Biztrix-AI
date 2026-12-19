@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestProjectTasksAction } from "@/app/actions/ai-actions";
 import { useEffect, useState, useMemo } from "react";
 import { Plus, Zap, Sparkles, Loader2, Users, ChevronDown, X, Check, Search, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,11 +33,11 @@ import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
-import { suggestProjectTasks } from "@/ai/flows/suggest-project-tasks";
+
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
-import { useFirestore } from "@/firebase";
+import { useFirestore, getClientIdToken } from "@/firebase";
 import { doc, setDoc, serverTimestamp } from "firebase/firestore";
 
 interface AddProjectDialogProps {
@@ -232,7 +233,7 @@ export function AddProjectDialog({
     }
     setIsAiLoading(true);
     try {
-      const result = await suggestProjectTasks({
+      const result = await suggestProjectTasksAction(await getClientIdToken(), {
         title: formData.title,
         description: formData.description,
         deepResearch,

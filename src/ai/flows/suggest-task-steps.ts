@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview AI Flow for decomposing a complex task into actionable sub-tasks.
  * Multipurpose business context suited for a SaaS environment.

@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview AI Flow for generating targeted WhatsApp Loyalty Campaigns.
  * Updated to support deep member data nodes like card numbers and event dates.

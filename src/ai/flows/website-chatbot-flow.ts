@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Biztrix AI Knowledge Chatbot Flow.
  * Handles general platform queries by providing detailed context about all features.

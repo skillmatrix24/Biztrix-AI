@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestUpsellModulesAction } from "@/app/actions/ai-actions";
 import { useMemo, useState, useRef, useEffect } from "react";
 import {
   ShieldCheck,
@@ -69,7 +70,7 @@ import {
   limit,
 } from "firebase/firestore";
 import { cn } from "@/lib/utils";
-import { suggestUpsellModules } from "@/ai/flows/suggest-upsell-modules";
+
 import {
   executeComprehensiveMigrationAndPurgeAction,
 } from "@/app/actions/p0-migration";
@@ -235,7 +236,7 @@ export default function OwnerOverviewPage() {
           .filter((m: any) => activeIds.includes(m.id))
           .map((m: any) => m.name);
 
-        const result = await suggestUpsellModules({
+        const result = await suggestUpsellModulesAction(await getClientIdToken(), {
           businessName: biz.name,
           activeModules:
             activeNames.length > 0 ? activeNames : ["Free Core OS"],

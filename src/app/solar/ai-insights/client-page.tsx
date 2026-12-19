@@ -1,5 +1,6 @@
 "use client";
 
+import { solarIntelligenceAction } from "@/app/actions/ai-actions";
 import { useState, useMemo } from "react";
 import {
   Bot,
@@ -28,15 +29,11 @@ import {
   useUser,
   useDoc,
   useMemoFirebase,
-  useCollection,
-} from "@/firebase";
+  useCollection, getClientIdToken } from "@/firebase";
 import { collection, doc } from "firebase/firestore";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
-import {
-  solarIntelligence,
-  SolarIntelligenceOutput,
-} from "@/ai/flows/solar-intelligence-flow";
+import type { SolarIntelligenceOutput } from "@/ai/flows/solar-intelligence-flow";
 
 const CATEGORY_TITLES: Record<string, string> = {
   sales: "Sales & Conversion",
@@ -136,7 +133,7 @@ export default function SolarAiInsightsPage() {
     if (!businessId) return;
     setIsGenerating(true);
     try {
-      const result = await solarIntelligence({
+      const result = await solarIntelligenceAction(await getClientIdToken(), {
         businessName: userProfile?.businessName || "Our Solar Business",
         metrics: {
           inquiries: {

@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestProjectTasksAction } from "@/app/actions/ai-actions";
 import { useState, useMemo } from "react";
 import {
   CheckCircle2,
@@ -92,13 +93,12 @@ import {
   useCollection,
   updateDocumentNonBlocking,
   addDocumentNonBlocking,
-  useUser,
-} from "@/firebase";
+  useUser, getClientIdToken } from "@/firebase";
 import { collection, doc, serverTimestamp, query, where, orderBy, deleteDoc, getDocs } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { suggestProjectTasks } from "@/ai/flows/suggest-project-tasks";
+
 import { TeamAssigneeSelect } from "@/components/team/TeamAssigneeSelect";
 import {
   PageHeader,
@@ -496,7 +496,7 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
     if (!project) return;
     setIsAiLoading(true);
     try {
-      const result = await suggestProjectTasks({
+      const result = await suggestProjectTasksAction(await getClientIdToken(), {
         title: project.title,
         description: project.description,
         deepResearch: true,

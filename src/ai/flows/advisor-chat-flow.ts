@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview Biztrix AI Advisor Chat Flow.
  * Handles conversational business intelligence by grounding LLM responses in real-time Firestore data.

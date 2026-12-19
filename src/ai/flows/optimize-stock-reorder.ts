@@ -1,4 +1,3 @@
-'use server';
 /**
  * @fileOverview An AI agent that analyzes historical sales and inventory data to suggest optimal reorder quantities and timings for products.
  *

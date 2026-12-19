@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview AI flow for extracting structured data from purchase bills/invoices.
  * Uses Gemini Vision to parse images and return JSON.

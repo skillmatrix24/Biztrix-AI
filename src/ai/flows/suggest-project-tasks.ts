@@ -1,5 +1,3 @@
-
-'use server';
 /**
  * @fileOverview AI Project Task Suggestion Flow.
  * Generates a logical checklist of tasks based on a project title and description.

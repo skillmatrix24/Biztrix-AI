@@ -1,5 +1,6 @@
 "use client";
 
+import { suggestProductMetaAction } from "@/app/actions/ai-actions";
 import { useState, useMemo, useRef, useEffect, useTransition } from "react";
 import { 
   Search, 
@@ -115,12 +116,11 @@ import {
   useCollection, 
   useMemoFirebase, 
   useUser, 
-  useDoc
-} from "@/firebase";
+  useDoc, getClientIdToken } from "@/firebase";
 import { collection, doc, query, orderBy, limit } from "firebase/firestore";
 import { differenceInDays, parseISO, format } from "date-fns";
 import { toast } from "@/hooks/use-toast";
-import { suggestProductMeta } from "@/ai/flows/suggest-product-meta";
+
 import { 
   createMerchantProduct, 
   updateMerchantProduct, 
@@ -442,7 +442,7 @@ export default function InventoryPage() {
     }
     setIsAiSuggesting(true);
     try {
-      const result = await suggestProductMeta({ productName: formName });
+      const result = await suggestProductMetaAction(await getClientIdToken(), { productName: formName });
       setFormHsn(result.hsnCode);
       setFormGst(result.gstRate.toString());
       setFormDescription(result.description);
