@@ -11,12 +11,6 @@ import * as core from '@/lib/server/whatsapp-core';
 import { authenticateMerchantServer } from '@/firebase/server-auth';
 import { verifyPlatformOwnerToken } from '@/app/actions/cleanup-actions';
 
-export type {
-  IssueMembershipCardParams,
-  IssueMembershipCardResult,
-  SaveWhatsAppConfigInput,
-} from '@/lib/server/whatsapp-core';
-
 const UNAUTHORIZED = { success: false, error: 'UNAUTHORIZED' } as const;
 const MANAGER_ROLES = ['owner', 'admin', 'manager'];
 

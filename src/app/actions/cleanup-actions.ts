@@ -354,6 +354,20 @@ export async function extendBusinessTrialAction(input: {
  * Updates the global deletion policy in Firestore.
  * Strictly restricted to verified Platform Owners.
  */
+/** Reads the global retention policy; rules block every browser read of system/config/retention. */
+export async function getGlobalRetentionPolicyAction(idToken?: string) {
+  const auth = await verifyPlatformOwnerToken(idToken);
+  if (!auth.authorized) return { success: false as const, error: auth.error };
+  try {
+    const { db } = initializeAdmin();
+    const snap = await db.collection("system").doc("config").collection("retention").doc("policy").get();
+    const data = snap.data();
+    return { success: true as const, immediateHardDelete: data ? data.immediateHardDelete !== false : true };
+  } catch (err: any) {
+    return { success: false as const, error: err?.message || "Failed to read policy" };
+  }
+}
+
 export async function updateGlobalRetentionPolicyAction(input: {
   immediateHardDelete: boolean;
   idToken?: string;
@@ -376,6 +390,7 @@ export async function updateGlobalRetentionPolicyAction(input: {
       .set(
         {
           immediateHardDelete,
+          softDeleteRetentionDays: immediateHardDelete ? 0 : 30,
           updatedBy: auth.email || auth.uid || "platform_owner",
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         },

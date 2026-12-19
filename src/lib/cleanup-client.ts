@@ -8,7 +8,6 @@ import {
   limit,
   deleteDoc,
   writeBatch,
-  setDoc,
   updateDoc,
   addDoc,
   serverTimestamp,
@@ -16,6 +15,8 @@ import {
   increment,
   Firestore,
 } from "firebase/firestore";
+import { getClientIdToken } from "@/firebase";
+import { savePlatformMetaConfigAction } from "@/app/actions/platform-config-actions";
 import { KNOWN_BUSINESS_SUBCOLLECTIONS, computeTenantInactivityDays } from "@/lib/cleanup-audit";
 
 import { isPlatformOwnerEmail } from "@/lib/platform-owner";
@@ -37,12 +38,6 @@ export interface ExtendResult {
   success: boolean;
   message?: string;
   newTrialEndsAt?: string;
-  error?: string;
-}
-
-export interface PolicyResult {
-  success: boolean;
-  message?: string;
   error?: string;
 }
 
@@ -295,43 +290,6 @@ export async function extendBusinessTrialClient(
 }
 
 /**
- * Updates global retention policy (Hard delete vs 30-day soft delete).
- */
-export async function updateGlobalRetentionPolicyClient(
-  firestore: Firestore,
-  params: {
-    immediateHardDelete: boolean;
-    callerEmail?: string;
-  }
-): Promise<PolicyResult> {
-  try {
-    const policyRef = doc(firestore, "system", "config", "retention", "policy");
-    await setDoc(
-      policyRef,
-      {
-        immediateHardDelete: Boolean(params.immediateHardDelete),
-        softDeleteRetentionDays: params.immediateHardDelete ? 0 : 30,
-        updatedAt: serverTimestamp(),
-        updatedBy: params.callerEmail || "platform_owner",
-      },
-      { merge: true }
-    );
-
-    return {
-      success: true,
-      message: params.immediateHardDelete
-        ? "Global Retention Policy set to: Immediate Permanent Hard Delete on frontend deletions."
-        : "Global Retention Policy set to: 30-Day Soft Retention Window before permanent purge.",
-    };
-  } catch (err: any) {
-    return {
-      success: false,
-      error: err?.message || "Failed to update retention policy.",
-    };
-  }
-}
-
-/**
  * Batch purges all trial businesses expired more than minDaysExpired.
  */
 export async function batchPurgeStaleTenantsClient(
@@ -494,26 +452,10 @@ export async function recordTenantNotificationSentClient(
  * into owner-only Firestore node: /system/private/integrations/meta_whatsapp
  */
 export async function savePlatformMetaOutreachConfigClient(
-  firestore: Firestore,
+  _firestore: Firestore,
   config: Record<string, any>,
-  callerEmail?: string
+  _callerEmail?: string
 ): Promise<{ success: boolean; error?: string }> {
-  try {
-    const ref = doc(firestore, "system", "private", "integrations", "meta_whatsapp");
-    await setDoc(
-      ref,
-      {
-        ...config,
-        updatedAt: new Date().toISOString(),
-        updatedBy: callerEmail || "platform_owner",
-      },
-      { merge: true }
-    );
-    return { success: true };
-  } catch (err: any) {
-    return {
-      success: false,
-      error: err?.message || "Failed to save Meta API outreach configuration.",
-    };
-  }
+  const res = await savePlatformMetaConfigAction(await getClientIdToken(), config);
+  return res.success ? { success: true } : { success: false, error: res.error };
 }

@@ -50,6 +50,7 @@ import {
   useDoc,
   setDocumentNonBlocking,
   deleteDocumentNonBlocking,
+  getClientIdToken,
 } from "@/firebase";
 import { doc } from "firebase/firestore";
 import { toast } from "@/hooks/use-toast";
@@ -94,7 +95,7 @@ export default function PaymentGatewaysPage() {
     if (!businessId) return;
     setIsLoading(true);
     try {
-      const data = await listGatewayMetadata(businessId);
+      const data = await listGatewayMetadata(await getClientIdToken(), businessId);
       setGateways(data);
     } catch (e) {
       console.error(e);

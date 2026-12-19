@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   CreditCard,
   Plus,
@@ -36,15 +36,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader, EmptyStatePanel } from "@/components/ui/editorial";
+import { useUser, getClientIdToken } from "@/firebase";
 import {
-  useFirestore,
-  useCollection,
-  useMemoFirebase,
-  useUser,
-  setDocumentNonBlocking,
-  deleteDocumentNonBlocking,
-} from "@/firebase";
-import { collection, doc } from "firebase/firestore";
+  listPlatformGatewaysAction,
+  savePlatformGatewayAction,
+  deletePlatformGatewayAction,
+} from "@/app/actions/platform-config-actions";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -67,21 +64,28 @@ const GATEWAY_TYPES = [
 ];
 
 export default function PlatformGatewaysPage() {
-  const firestore = useFirestore();
   const { user } = useUser();
 
   const isPlatformOwner =
     isPlatformOwnerEmail(user?.email);
 
-  const gatewaysQuery = useMemoFirebase(
-    () =>
-      isPlatformOwner
-        ? collection(firestore, "system", "config", "gateways")
-        : null,
-    [firestore, isPlatformOwner]
-  );
-
-  const { data: gateways, isLoading } = useCollection<any>(gatewaysQuery);
+  // Rules block browser access to system/config/gateways (it holds secrets), so the owner goes through server actions.
+  const [gateways, setGateways] = useState<any[] | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const reloadGateways = useCallback(async () => {
+    try {
+      const res = await listPlatformGatewaysAction(await getClientIdToken());
+      if (res.success) setGateways(res.gateways);
+      else toast({ variant: "destructive", title: "Could not load gateways", description: res.error });
+    } catch {
+      toast({ variant: "destructive", title: "Could not load gateways", description: "Server unreachable." });
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    if (isPlatformOwner) reloadGateways();
+  }, [isPlatformOwner, reloadGateways]);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [formData, setFormData] = useState({
@@ -94,7 +98,7 @@ export default function PlatformGatewaysPage() {
     merchantId: "",
   });
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!formData.name || !formData.id) {
       toast({
         variant: "destructive",
@@ -104,16 +108,12 @@ export default function PlatformGatewaysPage() {
       return;
     }
 
-    const docRef = doc(firestore, "system", "config", "gateways", formData.id);
-    setDocumentNonBlocking(
-      docRef,
-      {
-        ...formData,
-        updatedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-
+    const res = await savePlatformGatewayAction(await getClientIdToken(), formData);
+    if (!res.success) {
+      toast({ variant: "destructive", title: "Save Failed", description: res.error });
+      return;
+    }
+    await reloadGateways();
     setIsAddOpen(false);
     toast({
       title: "Gateway Configured",
@@ -121,10 +121,13 @@ export default function PlatformGatewaysPage() {
     });
   };
 
-  const handleDelete = (id: string) => {
-    deleteDocumentNonBlocking(
-      doc(firestore, "system", "config", "gateways", id)
-    );
+  const handleDelete = async (id: string) => {
+    const res = await deletePlatformGatewayAction(await getClientIdToken(), id);
+    if (!res.success) {
+      toast({ variant: "destructive", title: "Delete Failed", description: res.error });
+      return;
+    }
+    await reloadGateways();
     toast({ title: "Gateway Removed", variant: "destructive" });
   };
 

@@ -113,6 +113,7 @@ interface MetaTemplateAutomationManagerProps {
   savedConfigDoc: any;
   syncedTemplates: MetaTemplateRecord[];
   onSyncedTemplatesChange: (templates: MetaTemplateRecord[]) => void;
+  onConfigSaved?: () => void;
 }
 
 export function MetaTemplateAutomationManager({
@@ -122,6 +123,7 @@ export function MetaTemplateAutomationManager({
   savedConfigDoc,
   syncedTemplates,
   onSyncedTemplatesChange,
+  onConfigSaved,
 }: MetaTemplateAutomationManagerProps) {
   const [config, setConfig] = useState<PlatformMetaOutreachConfig>(() =>
     normalizePlatformMetaConfig(savedConfigDoc)
@@ -207,6 +209,7 @@ export function MetaTemplateAutomationManager({
     setIsSavingConfig(false);
 
     if (res.success) {
+      onConfigSaved?.();
       toast({
         title: "Meta Automation Settings Saved",
         description: "Credentials, stage mappings, and variable bindings saved securely.",
@@ -247,7 +250,8 @@ export function MetaTemplateAutomationManager({
       };
       setConfig(nextConfig);
       onSyncedTemplatesChange(res.templates || []);
-      await savePlatformMetaOutreachConfigClient(firestore, nextConfig, callerEmail);
+      const saved = await savePlatformMetaOutreachConfigClient(firestore, nextConfig, callerEmail);
+      if (saved.success) onConfigSaved?.();
       toast({
         title: "Meta Cloud API Connected",
         description: `Verified "${res.verifiedName}" (${res.displayPhoneNumber || config.phoneId}) and synced ${(res.templates || []).length} templates.`,

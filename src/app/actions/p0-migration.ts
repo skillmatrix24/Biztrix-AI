@@ -5,11 +5,11 @@
  * Boundary: Server-only execution via privileged Firebase SDK.
  */
 
-import { initializeFirebase } from '@/firebase';
 import { initializeAdmin } from '@/firebase/admin';
 import { FieldValue } from 'firebase-admin/firestore';
 import { isPermissionDeniedError, restGetDoc, restQueryCollection } from '@/firebase/firestore-rest';
 import { verifyPlatformOwnerToken } from '@/app/actions/cleanup-actions';
+import { authenticateMerchantServer } from '@/firebase/server-auth';
 import { syncPublicBusinessProjection, getPublicBusinessProjection } from '@/lib/public-business';
 import { 
   collection, 
@@ -459,10 +459,15 @@ export async function getBusinessIdBySlug(slug: string): Promise<string | null> 
  * PRIVILEGED GATEWAY METADATA
  * Lists active gateways without exposing secrets.
  */
-export async function listGatewayMetadata(businessId: string) {
-  const { firestore } = initializeFirebase();
-  const collRef = collection(firestore, 'businesses', businessId, 'paymentGatewayConfigs');
-  const snap = await getDocs(collRef);
+export async function listGatewayMetadata(idToken: string, businessId: string) {
+  const auth = await authenticateMerchantServer({
+    requestedBusinessId: businessId,
+    idToken,
+    allowedRoles: ['admin', 'owner'],
+  });
+  if (!auth.authorized) throw new Error(auth.error || 'UNAUTHORIZED');
+  const { db } = initializeAdmin();
+  const snap = await db.collection('businesses').doc(businessId).collection('paymentGatewayConfigs').get();
   return snap.docs.map(d => {
     const data = d.data();
     return {

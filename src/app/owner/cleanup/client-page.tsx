@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
   ShieldAlert,
@@ -73,7 +73,6 @@ import {
   purgeBusinessCompletelyClient,
   batchPurgeStaleTenantsClient,
   extendBusinessTrialClient,
-  updateGlobalRetentionPolicyClient,
   recordTenantNotificationSentClient,
 } from "@/lib/cleanup-client";
 import {
@@ -94,6 +93,8 @@ import {
 } from "@/lib/meta-outreach-automation";
 import { sendWhatsAppTemplate, listWhatsAppTemplates } from "@/app/actions/whatsapp-actions";
 import { getClientIdToken } from "@/firebase";
+import { getPlatformMetaConfigAction } from "@/app/actions/platform-config-actions";
+import { getGlobalRetentionPolicyAction, updateGlobalRetentionPolicyAction } from "@/app/actions/cleanup-actions";
 import { MetaTemplateAutomationManager } from "@/components/owner/meta-template-automation-manager";
 
 import { isPlatformOwnerEmail } from "@/lib/platform-owner";
@@ -169,17 +170,27 @@ export default function OwnerCleanupClientPage() {
   }, [firestore, isPlatformOwner]);
   const { data: notificationLogs } = useCollection<any>(notificationLogsQuery);
 
-  const policyDocRef = useMemoFirebase(() => {
-    if (!isPlatformOwner) return null;
-    return doc(firestore, "system", "config", "retention", "policy");
-  }, [firestore, isPlatformOwner]);
-  const { data: retentionPolicy } = useDoc<any>(policyDocRef);
+  const [retentionPolicy, setRetentionPolicy] = useState<{ immediateHardDelete: boolean } | null>(null);
+  useEffect(() => {
+    if (!isPlatformOwner) return;
+    getClientIdToken()
+      .then((token) => getGlobalRetentionPolicyAction(token))
+      .then((res) => {
+        if (res.success) setRetentionPolicy({ immediateHardDelete: res.immediateHardDelete });
+      });
+  }, [isPlatformOwner]);
 
-  const metaOutreachDocRef = useMemoFirebase(() => {
-    if (!isPlatformOwner) return null;
-    return doc(firestore, "system", "private", "integrations", "meta_whatsapp");
-  }, [firestore, isPlatformOwner]);
-  const { data: savedMetaOutreachDoc } = useDoc<any>(metaOutreachDocRef);
+  // Rules block browser reads of system/private, so the owner config comes through a server action.
+  const [savedMetaOutreachDoc, setSavedMetaOutreachDoc] = useState<any>(null);
+  const [metaConfigLoaded, setMetaConfigLoaded] = useState(false);
+  const reloadMetaOutreachDoc = useCallback(async () => {
+    const res = await getPlatformMetaConfigAction(await getClientIdToken());
+    if (res.success) setSavedMetaOutreachDoc(res.config);
+    setMetaConfigLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (isPlatformOwner) reloadMetaOutreachDoc();
+  }, [isPlatformOwner, reloadMetaOutreachDoc]);
 
   const platformMetaConfig = useMemo(
     () => normalizePlatformMetaConfig(savedMetaOutreachDoc),
@@ -345,11 +356,12 @@ export default function OwnerCleanupClientPage() {
 
   // Retention Policy Handler
   const handleToggleRetentionPolicy = async (immediateHardDelete: boolean) => {
-    const res = await updateGlobalRetentionPolicyClient(firestore, {
+    const res = await updateGlobalRetentionPolicyAction({
       immediateHardDelete,
-      callerEmail: user?.email || undefined,
+      idToken: await getClientIdToken(),
     });
     if (res.success) {
+      setRetentionPolicy({ immediateHardDelete });
       toast({
         title: "Policy Updated",
         description: res.message,
@@ -1322,6 +1334,8 @@ export default function OwnerCleanupClientPage() {
         {/* TAB 6: META API TEMPLATES & AUTOMATED OUTREACH MANAGER */}
         <TabsContent value="meta_automation" className="space-y-6 outline-none">
           <MetaTemplateAutomationManager
+            key={metaConfigLoaded ? "meta-loaded" : "meta-loading"}
+            onConfigSaved={reloadMetaOutreachDoc}
             firestore={firestore}
             callerEmail={user?.email || undefined}
             rawBusinesses={rawBusinesses || []}

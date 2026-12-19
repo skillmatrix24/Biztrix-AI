@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useRef } from "react";
+import { useMemo, useState, useRef, useEffect } from "react";
 import {
   ShieldCheck,
   Users,
@@ -57,7 +57,9 @@ import {
   updateDocumentNonBlocking,
   setDocumentNonBlocking,
   useDoc,
+  getClientIdToken,
 } from "@/firebase";
+import { listPlatformGatewaysAction } from "@/app/actions/platform-config-actions";
 import {
   collection,
   doc,
@@ -112,11 +114,16 @@ export default function OwnerOverviewPage() {
     [catalogItems]
   );
 
-  const gatewaysQuery = useMemoFirebase(() => {
-    if (!isPlatformOwner) return null;
-    return collection(firestore, "system", "config", "gateways");
-  }, [firestore, isPlatformOwner]);
-  const { data: gateways } = useCollection<any>(gatewaysQuery);
+  // Rules block browser reads of system/config/gateways; count them through the owner server action.
+  const [gateways, setGateways] = useState<any[] | null>(null);
+  useEffect(() => {
+    if (!isPlatformOwner) return;
+    getClientIdToken()
+      .then((token) => listPlatformGatewaysAction(token))
+      .then((res) => {
+        if (res.success) setGateways(res.gateways);
+      });
+  }, [isPlatformOwner]);
 
   const logsQuery = useMemoFirebase(() => {
     if (!isPlatformOwner) return null;
