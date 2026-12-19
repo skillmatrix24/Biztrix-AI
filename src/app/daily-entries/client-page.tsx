@@ -16,7 +16,6 @@ import {
   AlertCircle,
   Tag,
   Loader2,
-  X,
   User,
   PlusCircle,
   Calculator,
@@ -31,7 +30,6 @@ import {
   MessageSquare,
   ChevronUp,
   CornerDownRight,
-  Layout,
   Calendar as CalendarIcon,
   FileText,
   Clock,
@@ -48,7 +46,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
 import { 
   Table, 
   TableBody, 
@@ -186,19 +183,6 @@ export default function DailyEntriesPage() {
   const cashbookAccessLevel = getAccessLevel("Daily Cash & Bank Register");
   const canEditCashbook = canWriteModule("Daily Cash & Bank Register");
   const canDeleteCashbook = canDeleteModule("Daily Cash & Bank Register") && !deepRules.restrictCashbookDelete;
-
-  const isPinned = useMemo(() => {
-    const layout = (userProfile?.dashboardLayout as any[]) || [];
-    return layout.find(w => w.id === 'pulse')?.enabled ?? true;
-  }, [userProfile]);
-
-  const toggleDashboardPin = () => {
-    if (!userProfileRef || !userProfile) return;
-    const currentLayout = [...(userProfile.dashboardLayout || [])];
-    const newLayout = currentLayout.map(w => w.id === 'pulse' ? { ...w, enabled: !w.enabled } : w);
-    updateDocumentNonBlocking(userProfileRef, { dashboardLayout: newLayout });
-    toast({ title: isPinned ? "Unpinned" : "Pinned", description: `Daily Pulse widget ${isPinned ? 'removed from' : 'added to'} Dashboard.` });
-  };
 
   const vendorsQuery = useMemoFirebase(() => 
     businessId ? query(collection(firestore, 'businesses', businessId, 'vendors'), limit(100)) : null
@@ -743,11 +727,6 @@ export default function DailyEntriesPage() {
               <p className="text-xs font-medium text-slate-500">Command Center / Daily Entries</p>
               <div className="flex items-center gap-3 flex-wrap">
                 <h1 className="text-xl sm:text-3xl font-bold tracking-tight text-slate-900">Daily Cash Book</h1>
-                <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-slate-200 shrink-0">
-                  <Layout className="h-3.5 w-3.5 text-slate-500" />
-                  <span className="text-[11px] font-medium text-slate-600">Pin</span>
-                  <Switch checked={isPinned} onCheckedChange={toggleDashboardPin} className="scale-75 data-[state=checked]:bg-primary" />
-                </div>
               </div>
             </div>
           </div>

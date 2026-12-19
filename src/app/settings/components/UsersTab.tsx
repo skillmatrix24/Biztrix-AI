@@ -434,12 +434,6 @@ export function UsersTab({
       invitedAt: nowIso,
       inviteCount: 1,
       status: "pending",
-      dashboardLayout: [
-        { id: "hero", label: "AI Slate", enabled: true, order: 0 },
-        { id: "pulse", label: "Daily Pulse", enabled: true, order: 1 },
-        { id: "stats", label: "Main Stats", enabled: true, order: 2 },
-        { id: "assistant", label: "AI Assistant", enabled: true, order: 3 },
-      ],
     };
 
     const newDocRef = doc(collection(firestore, "users"));
@@ -729,12 +723,6 @@ export function UsersTab({
         invitedAt: nowIso,
         inviteCount: 1,
         status: "pending",
-        dashboardLayout: [
-          { id: "hero", label: "AI Slate", enabled: true, order: 0 },
-          { id: "pulse", label: "Daily Pulse", enabled: true, order: 1 },
-          { id: "stats", label: "Main Stats", enabled: true, order: 2 },
-          { id: "assistant", label: "AI Assistant", enabled: true, order: 3 },
-        ],
         updatedAt: serverTimestamp(),
       });
       ops += 1;

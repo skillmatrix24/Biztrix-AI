@@ -10,7 +10,6 @@ import {
   useMemoFirebase,
   useCollection,
   useUser,
-  updateDocumentNonBlocking,
 } from "@/firebase";
 import { collection, doc, query, where, orderBy, limit } from "firebase/firestore";
 import { getMorningBrief, MorningBriefOutput } from "@/ai/flows/morning-brief-flow";
@@ -19,8 +18,6 @@ import { StaffSelfServiceDashboard } from "@/components/dashboard/StaffSelfServi
 import {
   computeDailyTeamStats,
   isPendingStaffMember,
-  isPulseWidgetEnabled,
-  toggleDashboardPulseLayout,
 } from "@/lib/staff-payroll";
 import { useRoleAccess } from "@/hooks/use-role-access";
 import {
@@ -297,10 +294,7 @@ export default function AICommandDashboard() {
   }, [tasksData, user?.uid, userProfile?.name]);
 
   // PINNED DAILY TEAM PULSE WIDGET DATA (Executive/Operational only)
-  const showDailyPulse = useMemo(
-    () => isExecutiveOrOps && isPulseWidgetEnabled(userProfile?.dashboardLayout),
-    [isExecutiveOrOps, userProfile?.dashboardLayout]
-  );
+  const showDailyPulse = isExecutiveOrOps;
   const todayYmd = useMemo(() => format(new Date(), "yyyy-MM-dd"), []);
 
   const teamQuery = useMemoFirebase(
@@ -346,19 +340,6 @@ export default function AICommandDashboard() {
       selectedDate: todayYmd,
     });
   }, [showDailyPulse, teamMembersRaw, todayAttendanceRaw, todayStaffPaymentsRaw, todayYmd]);
-
-  const handleToggleDailyPulse = useCallback(() => {
-    if (!userProfileRef) return;
-    const nextEnabled = !showDailyPulse;
-    const nextLayout = toggleDashboardPulseLayout(userProfile?.dashboardLayout, nextEnabled);
-    updateDocumentNonBlocking(userProfileRef, { dashboardLayout: nextLayout });
-    toast({
-      title: nextEnabled ? "Daily Pulse Pinned" : "Daily Pulse Unpinned",
-      description: nextEnabled
-        ? "Team Daily Pulse is now visible on your dashboard."
-        : "You can re-pin Daily Pulse anytime from Staff & Payroll.",
-    });
-  }, [userProfileRef, showDailyPulse, userProfile?.dashboardLayout]);
 
   const currencySymbol = getCurrencySymbol(business?.currency);
 
@@ -504,7 +485,6 @@ export default function AICommandDashboard() {
       onRefreshBrief={fetchBrief}
       onDismissBrief={setIsBriefDismissed}
       dailyPulse={dailyPulseSummary}
-      onUnpinDailyPulse={handleToggleDailyPulse}
       visibleSections={visibleSections}
     />
   );

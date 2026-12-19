@@ -19,12 +19,10 @@ import {
   getMemberInviteState,
   getPayrollYearOptions,
   isDateInMonthYear,
-  isPulseWidgetEnabled,
   isStaffAdminRole,
   parseTeamMembersCsvImport,
   planAttendanceAction,
   resolveNumericDraft,
-  toggleDashboardPulseLayout,
   DEFAULT_RBAC_MATRIX,
   normalizeRoleKey,
   isRbacRoleLocked,
@@ -295,14 +293,6 @@ test("dynamic years, roles, pulse widget layout, and admin role detection work b
   assert.equal(roles.includes("Supervisor"), true);
   assert.equal(roles.includes("Technician"), true);
   assert.equal(roles.filter((r) => r.toLowerCase() === "admin").length, 1);
-
-  const toggledFromEmpty = toggleDashboardPulseLayout(undefined);
-  assert.equal(toggledFromEmpty.length, 1);
-  assert.equal(toggledFromEmpty[0].id, "pulse");
-  assert.equal(isPulseWidgetEnabled(toggledFromEmpty), false);
-
-  const toggledBack = toggleDashboardPulseLayout(toggledFromEmpty);
-  assert.equal(isPulseWidgetEnabled(toggledBack), true);
 
   assert.equal(isStaffAdminRole("Admin"), true);
   assert.equal(isStaffAdminRole("manager"), true);

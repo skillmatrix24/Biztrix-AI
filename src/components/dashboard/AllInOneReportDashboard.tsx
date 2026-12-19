@@ -98,7 +98,6 @@ export interface AllInOneReportDashboardProps {
     accruedWageToday: number;
     cashPaidToday: number;
   } | null;
-  onUnpinDailyPulse?: () => void;
   visibleSections?: DashboardVisibleSections;
 }
 
@@ -138,7 +137,6 @@ export function AllInOneReportDashboard({
   onRefreshBrief,
   onDismissBrief,
   dailyPulse = null,
-  onUnpinDailyPulse,
   visibleSections,
 }: AllInOneReportDashboardProps) {
   const [dateRange, setDateRange] = useState<ReportDateRange>("month");
@@ -1095,18 +1093,6 @@ export function AllInOneReportDashboard({
                   Mark Attendance <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
                 </Link>
               </Button>
-              {onUnpinDailyPulse && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onUnpinDailyPulse}
-                  className="h-9 px-2 text-slate-400 hover:text-slate-700"
-                  aria-label="Unpin Daily Pulse widget"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              )}
             </div>
           </div>
         </section>

@@ -506,12 +506,6 @@ export default function SignupPage() {
         privacyPolicyVersion: COMPLIANCE_CONSTANTS.PRIVACY_POLICY_VERSION,
         termsAcceptedAt: new Date().toISOString(),
         termsAcceptedSource: "email_signup",
-        dashboardLayout: [
-          { id: "hero", label: "AI Slate", enabled: true, order: 0 },
-          { id: "pulse", label: "Daily Pulse", enabled: true, order: 1 },
-          { id: "stats", label: "Main Stats", enabled: true, order: 2 },
-          { id: "assistant", label: "AI Assistant", enabled: true, order: 3 },
-        ],
       };
 
       await setDoc(

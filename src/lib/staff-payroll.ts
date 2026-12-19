@@ -44,13 +44,6 @@ export interface TaskLike {
   status?: string;
 }
 
-export interface DashboardWidgetConfig {
-  id: string;
-  label: string;
-  enabled: boolean;
-  order: number;
-}
-
 export const PAYROLL_MONTHS = [
   "January",
   "February",
@@ -659,45 +652,6 @@ export function buildStaffActivityCsv(params: {
   return [headers.map(escapeCsvCell).join(","), ...attendanceRows, ...paymentRows, totalRow].join(
     "\n"
   );
-}
-
-export function isPulseWidgetEnabled(layout: unknown): boolean {
-  if (!Array.isArray(layout)) return true;
-  const entry = layout.find((w: any) => w?.id === "pulse");
-  return entry ? Boolean(entry.enabled) : true;
-}
-
-export function toggleDashboardPulseLayout(
-  layout: unknown,
-  nextEnabled?: boolean
-): DashboardWidgetConfig[] {
-  const existing: DashboardWidgetConfig[] = Array.isArray(layout)
-    ? layout.map((w: any, index: number) => ({
-        id: String(w?.id || `widget_${index}`),
-        label: String(w?.label || w?.id || "Widget"),
-        enabled: Boolean(w?.enabled),
-        order: typeof w?.order === "number" ? w.order : index,
-      }))
-    : [];
-
-  const hasPulse = existing.some((w) => w.id === "pulse");
-  if (hasPulse) {
-    return existing.map((w) =>
-      w.id === "pulse"
-        ? { ...w, enabled: nextEnabled !== undefined ? nextEnabled : !w.enabled }
-        : w
-    );
-  }
-
-  return [
-    ...existing,
-    {
-      id: "pulse",
-      label: "Daily Pulse",
-      enabled: nextEnabled !== undefined ? nextEnabled : false,
-      order: existing.length,
-    },
-  ];
 }
 
 export function isStaffAdminRole(role?: string | null, email?: string | null): boolean {

@@ -26,7 +26,6 @@ import {
   SmartphoneNfc,
   Coins,
   Building2,
-  Layout,
   Loader2,
   PieChart as PieChartIcon,
   Activity,
@@ -36,7 +35,6 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, CardFooter }
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Switch } from "@/components/ui/switch";
 import { 
   Table, 
   TableBody, 
@@ -81,7 +79,7 @@ import {
 } from "recharts";
 import { cn, getCurrencySymbol } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
-import { useFirestore, useUser, useDoc, useMemoFirebase, updateDocumentNonBlocking, useCollection, addDocumentNonBlocking } from "@/firebase";
+import { useFirestore, useUser, useDoc, useMemoFirebase, useCollection, addDocumentNonBlocking } from "@/firebase";
 import { collection, doc, query, orderBy, serverTimestamp, Timestamp } from "firebase/firestore";
 import { startOfMonth, format, subMonths, isWithinInterval, parseISO, startOfDay, endOfDay, endOfMonth } from "date-fns";
 import Link from "next/link";
@@ -126,19 +124,6 @@ export default function AccountingPage() {
     businessId ? query(collection(firestore, 'businesses', businessId, 'cashbook'), orderBy('date', 'desc')) : null
   , [firestore, businessId]);
   const { data: transactions = [], isLoading: isTransactionsLoading } = useCollection<any>(cashbookQuery);
-
-  const isPinned = useMemo(() => {
-    const layout = (userProfile?.dashboardLayout as any[]) || [];
-    return layout.find(w => w.id === 'pulse')?.enabled ?? true;
-  }, [userProfile]);
-
-  const toggleDashboardPin = () => {
-    if (!userProfileRef || !userProfile) return;
-    const currentLayout = [...(userProfile.dashboardLayout || [])];
-    const newLayout = currentLayout.map(w => w.id === 'pulse' ? { ...w, enabled: !w.enabled } : w);
-    updateDocumentNonBlocking(userProfileRef, { dashboardLayout: newLayout });
-    toast({ title: isPinned ? "Unpinned" : "Pinned", description: `Accounting widget ${isPinned ? 'removed from' : 'added to'} Dashboard.` });
-  };
 
   const [activeTab, setActiveTab] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
@@ -278,15 +263,6 @@ export default function AccountingPage() {
         icon={Wallet}
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
-            <div
-              className="flex items-center gap-2 bg-white px-3 h-10 rounded-xl border border-slate-200 shrink-0"
-              title="Pin Accounting widget to Dashboard"
-            >
-              <Layout className="h-3.5 w-3.5 text-slate-500" />
-              <span className="text-xs font-medium text-slate-600 hidden sm:inline">Pin widget</span>
-              <Switch checked={isPinned} onCheckedChange={toggleDashboardPin} aria-label="Pin accounting widget to dashboard" className="scale-90 data-[state=checked]:bg-slate-900" />
-            </div>
-
             <div className="flex items-center gap-1.5 bg-white px-2.5 h-10 rounded-xl border border-slate-200">
               <Filter className="h-3.5 w-3.5 text-slate-400" />
               <Select value={period} onValueChange={setPeriod}>

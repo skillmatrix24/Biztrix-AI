@@ -433,12 +433,6 @@ export default function LoginPage() {
       role: 'admin',
       createdAt: new Date().toISOString(),
       status: 'active',
-      dashboardLayout: [
-        { id: 'hero', label: 'AI Slate', enabled: true, order: 0 },
-        { id: 'pulse', label: 'Daily Pulse', enabled: true, order: 1 },
-        { id: 'stats', label: 'Main Stats', enabled: true, order: 2 },
-        { id: 'assistant', label: 'AI Assistant', enabled: true, order: 3 },
-      ],
     };
 
     await setDoc(
