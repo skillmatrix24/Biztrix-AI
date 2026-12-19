@@ -1,6 +1,7 @@
 
 "use client";
 
+import { photoToJpegDataUri } from "@/lib/photo-to-jpeg";
 import { scanBillAction } from "@/app/actions/ai-actions";
 import { getClientIdToken } from "@/firebase";
 import { useState, useRef } from "react";
@@ -65,9 +66,7 @@ export default function SmartScannerPage() {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const dataUri = reader.result as string;
+    (async () => {
       setState("uploading");
 
       let p = 0;
@@ -79,6 +78,7 @@ export default function SmartScannerPage() {
 
       try {
         setState("scanning");
+        const dataUri = await photoToJpegDataUri(file);
         const result = await scanBillAction(await getClientIdToken(), { photoDataUri: dataUri });
 
         setExtractedVendor(result.vendorName);
@@ -99,8 +99,7 @@ export default function SmartScannerPage() {
         setState("idle");
         toast({ variant: "destructive", title: "Scan Failed", description: "Could not process image." });
       }
-    };
-    reader.readAsDataURL(file);
+    })();
   };
 
   const handleConfirm = () => {

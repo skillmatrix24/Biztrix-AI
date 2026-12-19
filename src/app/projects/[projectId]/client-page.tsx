@@ -1,7 +1,8 @@
 "use client";
 
-import { suggestProjectTasksAction } from "@/app/actions/ai-actions";
-import { useState, useMemo } from "react";
+import { scanProjectSlipAction, suggestProjectTasksAction } from "@/app/actions/ai-actions";
+import { useState, useMemo, useRef } from "react";
+import { photoToJpegDataUri } from "@/lib/photo-to-jpeg";
 import {
   CheckCircle2,
   Clock,
@@ -231,6 +232,7 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
   const [expenseMarkupPercent, setExpenseMarkupPercent] = useState("10");
   const [expenseReceiptNotes, setExpenseReceiptNotes] = useState("");
   const [isScanningReceipt, setIsScanningReceipt] = useState(false);
+  const slipInputRef = useRef<HTMLInputElement>(null);
 
   const resetExpenseForm = () => {
     setExpenseParticulars("");
@@ -674,22 +676,32 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
     });
   };
 
-  const handleSimulateAiScan = () => {
-    setIsScanningReceipt(true);
-    setTimeout(() => {
-      setExpenseParticulars("Ultratech Super Cement (25 Bags) & Binding Wire");
-      setExpenseBaseAmount("9400");
-      setExpenseGSTRate("18");
-      setExpenseCategory("Materials");
-      setExpenseInvoiceNo(`INV-${Math.floor(1000 + Math.random() * 9000)}`);
-      setExpenseReceiptNotes("AI OCR Verified: GSTIN 27AAACU1234F1Z5 · Total ₹11,092 with 18% GST");
-      setExpensePaymentMode("bank");
-      setIsScanningReceipt(false);
-      toast({
-        title: "Receipt Scanned with AI",
-        description: "Extracted invoice number, amount, tax slab, and particulars.",
-      });
-    }, 700);
+  const handleScanSlip = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    (async () => {
+      setIsScanningReceipt(true);
+      try {
+        const photoDataUri = await photoToJpegDataUri(file);
+        const r = await scanProjectSlipAction(await getClientIdToken(), { photoDataUri });
+        const names = r.items.map((i) => (i.qty ? `${i.name} (${i.qty} ${i.unit})` : i.name)).join(", ");
+        setExpenseParticulars(names || r.vendorName);
+        setExpenseBaseAmount(String(r.totalAmount || ""));
+        setExpenseReceiptNotes(
+          `AI scan: ${r.vendorName}${r.date ? `, ${r.date}` : ""}. Bill total ₹${r.totalAmount}. Check the GST split before saving.`
+        );
+        toast({
+          title: "Slip scanned",
+          description: r.confidence === "low" ? "Low confidence: please check every field." : "Please check the filled fields.",
+        });
+      } catch (err) {
+        console.error(err);
+        toast({ variant: "destructive", title: "Scan failed", description: String((err as Error)?.message || "Could not read the image.").slice(0, 140) });
+      } finally {
+        setIsScanningReceipt(false);
+      }
+    })();
   };
 
   const handleSendReply = (msgId: string) => {
@@ -1744,7 +1756,7 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
               type="button"
               variant="outline"
               size="sm"
-              onClick={handleSimulateAiScan}
+              onClick={() => slipInputRef.current?.click()}
               disabled={isScanningReceipt}
               className="h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-white border-slate-700 text-xs font-semibold gap-1.5 shrink-0"
             >
@@ -1755,6 +1767,7 @@ export default function ProjectDashboardPage(props: { params: { projectId: strin
               )}
               Scan Slip (AI)
             </Button>
+            <input ref={slipInputRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={handleScanSlip} />
           </DialogHeader>
 
           <div className="p-5 space-y-4">

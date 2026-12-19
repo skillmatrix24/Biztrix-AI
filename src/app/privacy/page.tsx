@@ -188,7 +188,7 @@ export default function PrivacyPolicyPage() {
           </table>
         </div>
         <div className="bg-slate-50 border border-slate-200 rounded p-3 text-xs text-slate-600 space-y-1">
-          <p><strong>Note on Facebook &amp; Instagram:</strong> The social page linking settings in the application are currently in developer simulation/preview mode. No live personal data is transferred to Facebook Lead Ads or Instagram DM APIs at this time.</p>
+          <p><strong>Note on Facebook &amp; Instagram:</strong> Biztrix does not connect to Facebook Lead Ads or Instagram DM APIs. No personal data is sent to them.</p>
           <p><strong>Note on Web Tracking:</strong> Biztrix first-party application pages do not deploy third-party advertising cookies, cross-domain behavioral tracking pixels, or data broker beacons in the source code; however, third-party payment aggregators (e.g. Razorpay) or external service authentication redirects may set their own essential session/security cookies when invoked during checkout or account linking.</p>
         </div>
       </section>

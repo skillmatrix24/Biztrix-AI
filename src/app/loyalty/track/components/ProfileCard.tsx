@@ -4,6 +4,7 @@ import React from "react";
 import { SmartphoneNfc, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { format } from "date-fns";
+import { QRCodeSVG } from "qrcode.react";
 
 interface ProfileCardProps {
   member: any;
@@ -34,6 +35,10 @@ export function ProfileCard({
     return "Lifetime";
   }, [member?.expiryDate, member?.type]);
 
+  // Same value the staff Verify page looks up: the card number, else the membership doc id.
+  const rawCard = String(member?.cardNumber || "").trim();
+  const qrValue = rawCard && rawCard.toLowerCase() !== "pending" ? rawCard : String(member?.id || "");
+
   return (
     <div
       className="relative w-full rounded-2xl overflow-hidden p-6 sm:p-10 flex flex-col justify-between text-white border border-white/15"
@@ -44,13 +49,19 @@ export function ProfileCard({
           <Badge className="bg-white/20 text-white border-none text-xs font-semibold px-3 h-6 rounded-full">
             {member?.tier || "Standard"} Tier
           </Badge>
-          <h2 className="text-2xl sm:text-4xl font-bold tracking-tight leading-tight truncate">
+          <h2 className="text-2xl sm:text-4xl font-bold tracking-tight leading-tight break-words line-clamp-2">
             {member?.customerName}
           </h2>
         </div>
-        <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl bg-white/15 flex items-center justify-center border border-white/20 shrink-0 text-white">
-          <SmartphoneNfc className="h-6 w-6 sm:h-7 sm:w-7" />
-        </div>
+        {qrValue ? (
+          <div className="rounded-xl bg-white p-2 shrink-0" title="Show this QR at the counter">
+            <QRCodeSVG value={qrValue} size={88} level="M" aria-label="Member card QR code" />
+          </div>
+        ) : (
+          <div className="h-12 w-12 sm:h-14 sm:w-14 rounded-2xl bg-white/15 flex items-center justify-center border border-white/20 shrink-0 text-white">
+            <SmartphoneNfc className="h-6 w-6 sm:h-7 sm:w-7" />
+          </div>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-6 sm:gap-12 mt-8 text-left">

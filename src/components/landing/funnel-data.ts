@@ -23,14 +23,14 @@ export const FUNNEL_STAGES: FunnelStage[] = [
     step: '01',
     label: 'Attract & Capture',
     headline: 'Har inquiry aur storefront visit ko seedhe CRM me capture karein',
-    outcome: 'Zero missed leads across Storefront, Meta Ads, and WhatsApp',
+    outcome: 'Zero missed leads across Storefront, WhatsApp, and walk-ins',
     description:
-      'Apne custom-domain online store, Meta Lead Ads, aur QR portals se aane wale har customer ko ek central pipeline me score karein aur automated WhatsApp nurture shuru karein.',
+      'Apne custom-domain online store, WhatsApp, aur QR portals se aane wale har customer ko ek central pipeline me score karein aur automated WhatsApp nurture shuru karein.',
     modules: [
       { name: 'Store Builder', role: 'Custom-domain online catalog & checkout', route: '/website' },
       { name: 'CRM & Leads', role: 'Intent scoring & pipeline stages', route: '/leads' },
       { name: 'WhatsApp Automation', role: 'Official Meta API 3-step drip flows', route: '/whatsapp-automation' },
-      { name: 'Meta Business Sync', role: 'Facebook Ads & Instagram DM lead capture', route: '/marketplace' },
+      { name: 'WhatsApp Campaigns', role: 'Template broadcasts to customer segments', route: '/whatsapp-automation/campaigns' },
     ],
     flowSteps: [
       'Customer visits store or clicks Meta ad',
@@ -159,7 +159,7 @@ export const MODULE_CATALOG: CatalogItem[] = [
     kind: 'Pro Suite',
     priceLabel: '₹999/mo',
     summary: 'Official Meta Cloud API WhatsApp sequences, Instagram/Facebook lead capture, Marketing ROI analytics, and intent scoring.',
-    highlights: 'WhatsApp API · Meta Ads · Campaign ROI',
+    highlights: 'WhatsApp API · Broadcasts · Campaign ROI',
   },
   {
     id: 'suite_loyalty',
@@ -311,8 +311,8 @@ export const OFFICIAL_19_MODULES: Official19ModuleItem[] = [
     priceLabel: 'Free / ₹999 Growth',
     route: '/leads',
     marketplaceHref: '/marketplace',
-    summary: 'Inbound lead capture, intent scoring, stage pipeline, reminders, and Meta Ads auto-routing.',
-    highlights: ['Intent Score', 'Meta Lead Ads', 'Pipeline Stages'],
+    summary: 'Inbound lead capture, intent scoring, stage pipeline, and follow-up reminders.',
+    highlights: ['Intent Score', 'Follow-up Reminders', 'Pipeline Stages'],
     iconName: 'Target',
   },
   {

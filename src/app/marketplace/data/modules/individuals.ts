@@ -54,13 +54,13 @@ export const individualItems: MarketplaceItem[] = [
   },
   { 
     id: 'feat_meta', 
-    name: 'Meta Business', 
-    description: 'Sync Facebook Lead Ads & Instagram inquiries directly into your CRM & campaigns.', 
+    name: 'WhatsApp Campaigns', 
+    description: 'Send approved WhatsApp template broadcasts to customer segments, with AI-written campaign ideas.', 
     price: '499', 
-    icon: 'Facebook', 
+    icon: 'Zap', 
     category: 'Connectivity', 
     isTrialAvailable: true, 
-    inclusions: "Facebook Lead Ads Sync, Instagram DM Capture, Ad Source Attribution, Instant CRM Lead Routing" 
+    inclusions: "WhatsApp Template Broadcasts, Customer Segment Targeting, AI Campaign Ideas, Broadcast History Log" 
   },
   { 
     id: 'feat_tasks', 

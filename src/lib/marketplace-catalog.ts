@@ -216,12 +216,12 @@ export const MARKETPLACE_META: Record<string, MarketplaceMeta> = {
   feat_meta: {
     workspaceHref: "/whatsapp-automation/campaigns",
     workspaceLabel: "Open Campaigns",
-    bestFor: "Businesses capturing Facebook Lead Ads & Instagram inquiries directly",
+    bestFor: "Businesses sending WhatsApp offers and announcements to customer segments",
     filterGroup: "ai_automation",
     includedInSuites: ["suite_growth", "suite_enterprise"],
     highlights: [
-      "Sync Facebook Lead Ads directly into Leads CRM",
-      "Connect Instagram DM & WhatsApp ad attribution",
+      "Broadcast approved WhatsApp templates to customer segments",
+      "AI-written campaign ideas with a broadcast history log",
     ],
   },
   feat_marketing_roi: {
@@ -553,9 +553,9 @@ export const PLAN_COMPARISON_ROWS = [
     paid: "23-Section Storefront + Landing Page Funnels + Order Bump (Store & Funnel Builder)",
   },
   {
-    feature: "WhatsApp Cloud API, Meta Ads & ROI",
+    feature: "WhatsApp Cloud API, Campaigns & ROI",
     free: "Manual share links only",
-    paid: "Automated 3-step WhatsApp drips, Lead Ads & ROI (Growth Suite)",
+    paid: "Automated 3-step WhatsApp drips, campaign broadcasts & ROI (Growth Suite)",
   },
   {
     feature: "Loyalty Cards, Cashback Wallet & Coupons",
@@ -1477,8 +1477,8 @@ export function buildPlanComparisonRows(
     : `23-Section Storefront + ${limits.maxProFunnels} Sales Funnels & Order Bump`;
 
   const growthLabel = growth
-    ? `Up to ${limits.maxDailyWhatsAppBroadcasts.toLocaleString()} daily messages, Lead Ads & ROI (${growth.name} · ₹${growth.price}/mo)`
-    : `Up to ${limits.maxDailyWhatsAppBroadcasts.toLocaleString()} daily messages, Lead Ads & ROI`;
+    ? `Up to ${limits.maxDailyWhatsAppBroadcasts.toLocaleString()} daily messages, campaigns & ROI (${growth.name} · ₹${growth.price}/mo)`
+    : `Up to ${limits.maxDailyWhatsAppBroadcasts.toLocaleString()} daily messages, campaigns & ROI`;
 
   const loyaltyLabel = loyalty
     ? `Up to ${limits.maxLoyaltyMembers.toLocaleString()} members, Cashback & Stacking Coupons (${loyalty.name} · ₹${loyalty.price}/mo)`
@@ -1514,7 +1514,7 @@ export function buildPlanComparisonRows(
       paid: storeLabel,
     },
     {
-      feature: "WhatsApp Cloud API, Meta Ads & ROI",
+      feature: "WhatsApp Cloud API, Campaigns & ROI",
       free: "Manual share links only",
       paid: growthLabel,
     },

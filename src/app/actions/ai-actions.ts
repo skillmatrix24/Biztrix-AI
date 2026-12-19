@@ -50,6 +50,12 @@ export async function scanBillAction(idToken: string, input: ScanBillInput) {
   return scanBill(input);
 }
 
+// Project expense slips: Projects users may scan too, not only AI Bill Scanner buyers.
+export async function scanProjectSlipAction(idToken: string, input: ScanBillInput) {
+  await requireAiAccess(idToken, [PROJECTS, SCAN]);
+  return scanBill(input);
+}
+
 export async function solarIntelligenceAction(idToken: string, input: SolarIntelligenceInput) {
   await requireAiAccess(idToken, [SOLAR]);
   return solarIntelligence(input);
