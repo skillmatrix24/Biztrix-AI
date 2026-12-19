@@ -4,6 +4,7 @@ import { initializeAdmin } from "@/firebase/admin";
 import { KNOWN_BUSINESS_SUBCOLLECTIONS, computeTenantInactivityDays } from "@/lib/cleanup-audit";
 import { PLATFORM_OWNER_EMAILS, PLATFORM_OWNER_UIDS } from "@/firebase/server-auth";
 import { revalidatePath } from "next/cache";
+import { mirrorToBranches } from "@/lib/server/branches";
 
 export interface PlatformOwnerAuthResult {
   authorized: boolean;
@@ -334,6 +335,7 @@ export async function extendBusinessTrialAction(input: {
       status: "trial",
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    await mirrorToBranches(cleanId);
 
     revalidatePath("/owner/cleanup");
     revalidatePath("/owner");

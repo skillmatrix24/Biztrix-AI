@@ -11,6 +11,7 @@ import {
 } from '@/lib/marketplace-catalog';
 import { safeEqual } from '@/lib/server/razorpay-settlement';
 import { PLATFORM_GST_PERCENT } from '@/lib/platform-billing-shared';
+import { mirrorToBranches } from '@/lib/server/branches';
 
 /**
  * Platform billing: Biztrix charging tenants for paid modules through Razorpay Subscriptions (autopay).
@@ -184,9 +185,12 @@ async function updateModule(
   const { db } = initializeAdmin();
   const bizRef = db.doc(`businesses/${businessId}`);
   const subsCol = bizRef.collection('platformSubscriptions');
-  return db.runTransaction(async (tx) => {
+  let addonsChanged = false;
+  const result = await db.runTransaction(async (tx) => {
+    addonsChanged = false; // the callback can run again on contention
     const [bizSnap, subsSnap] = await Promise.all([tx.get(bizRef), tx.get(subsCol)]);
     if (!bizSnap.exists) throw new BillingError('Business not found.', 404);
+    if (bizSnap.data()?.isBranch) throw new BillingError(BRANCH_BILLING_ERROR, 403);
     const subs = new Map(subsSnap.docs.map((d) => [d.id, d.data() as PlatformSubscription]));
     const cur = subs.get(moduleId) ?? null;
     const now = Date.now();
@@ -201,10 +205,18 @@ async function updateModule(
     const ids = rebuildAddonIds(current, subs, now);
     if (ids.join('|') !== current.join('|')) {
       tx.update(bizRef, { activeAddonIds: ids, updatedAt: new Date(now).toISOString() });
+      addonsChanged = true;
     }
     return next;
   });
+  if (addonsChanged) {
+    // Billing already committed; a failed copy is fixed by this business's next billing change.
+    await mirrorToBranches(businessId).catch((err) => console.error('[billing/branches]', businessId, err));
+  }
+  return result;
 }
+
+export const BRANCH_BILLING_ERROR = 'Branches use the main business plan. Buy from the main business.';
 
 async function readModule(businessId: string, moduleId: string): Promise<PlatformSubscription | null> {
   const { db } = initializeAdmin();
@@ -256,6 +268,9 @@ export async function createModuleSubscription(businessId: string, moduleId: str
   if (!item) throw new BillingError('Unknown module.', 404);
   const { amountPaise, baseRupees, gstPercent } = quoteModule(item, cycle);
   if (amountPaise <= 0) throw new BillingError('This module is free.');
+  // Checked before Razorpay so a branch never gets a subscription it cannot use.
+  const biz = await initializeAdmin().db.doc(`businesses/${businessId}`).get();
+  if (biz.data()?.isBranch) throw new BillingError(BRANCH_BILLING_ERROR, 403);
 
   const cur = await readModule(businessId, moduleId);
   if (cur?.razorpaySubscriptionId && ['active', 'past_due'].includes(cur.status) && !cur.cancelAtPeriodEnd) {

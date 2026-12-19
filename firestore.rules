@@ -167,9 +167,9 @@ service cloud.firestore {
      * Direct client modification of these fields is strictly forbidden.
      * All evidence verification and consent state transitions must execute via Admin SDK server actions.
      */
-    // Plan and billing fields change only through the server (Admin SDK) or the platform owner.
+    // Plan, billing and branch-link fields change only through the server (Admin SDK) or the platform owner.
     function billingKeys() {
-      return ['activeAddonIds', 'status', 'trialStartDate', 'trialEndDate', 'planTier'];
+      return ['activeAddonIds', 'status', 'trialStartDate', 'trialEndDate', 'planTier', 'parentBusinessId', 'isBranch'];
     }
 
     // A self-created business starts on the free trial with no paid modules.
@@ -178,6 +178,8 @@ service cloud.firestore {
       return d.get('status', 'trial') == 'trial'
         && d.get('activeAddonIds', []).size() == 0
         && !('planTier' in d)
+        && !('parentBusinessId' in d)
+        && !('isBranch' in d)
         && (!('trialEndDate' in d) || d.trialEndDate <= request.time + duration.value(15, 'd'));
     }
 

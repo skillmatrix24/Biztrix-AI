@@ -393,6 +393,7 @@ test('11. [RUNTIME] Billing fields are locked: admins cannot unlock modules or p
     await expectDenied(updateDoc(bizRef, { activeAddonIds: ['suite_enterprise'] }), 'admin must not self-activate modules');
     await expectDenied(updateDoc(bizRef, { status: 'active_pro' }), 'admin must not change plan status');
     await expectDenied(updateDoc(bizRef, { trialEndDate: new Date(Date.now() + 365 * 86400000) }), 'admin must not extend trial');
+    await expectDenied(updateDoc(bizRef, { parentBusinessId: 'biz_beta', isBranch: true }), 'admin must not link a business as a branch');
     await updateDoc(bizRef, { name: 'Alpha Enterprises Renamed' }); // ordinary settings still work
 
     const trialEnd = new Date(Date.now() + 14 * 86400000);
@@ -403,6 +404,10 @@ test('11. [RUNTIME] Billing fields are locked: admins cannot unlock modules or p
     await expectDenied(
       setDoc(doc(adminClient.db, 'businesses', 'biz_new_addons'), { ownerId: 'uid_admin_alpha', status: 'trial', activeAddonIds: ['suite_enterprise'] }),
       'self-created business must not start with paid modules'
+    );
+    await expectDenied(
+      setDoc(doc(adminClient.db, 'businesses', 'biz_new_branch'), { ownerId: 'uid_admin_alpha', status: 'trial', activeAddonIds: [], parentBusinessId: 'biz_beta', isBranch: true }),
+      'self-created business must not claim to be a branch'
     );
     await setDoc(doc(adminClient.db, 'businesses', 'biz_new_trial'), {
       ownerId: 'uid_admin_alpha',
