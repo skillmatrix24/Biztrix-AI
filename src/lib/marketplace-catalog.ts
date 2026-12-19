@@ -357,7 +357,7 @@ export const MARKETPLACE_META: Record<string, MarketplaceMeta> = {
     includedInSuites: ["suite_property", "suite_enterprise"],
     highlights: [
       "Structured plot/flat catalog with dimensions & facing",
-      "Interactive map pins & shareable brochures",
+      "Google Maps location link & shareable brochures",
     ],
   },
 };

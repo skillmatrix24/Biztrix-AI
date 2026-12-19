@@ -1,6 +1,7 @@
 
 "use client";
 
+import { TASK_REPEAT_LABELS, type TaskRepeat } from "@/lib/recurring-task";
 import { advisorChatAction } from "@/app/actions/ai-actions";
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
@@ -166,6 +167,7 @@ export default function TaskManagerPage() {
   const [newDesc, setNewDesc] = useState("");
   const [newDate, setNewDate] = useState(new Date().toISOString().split('T')[0]);
   const [newPriority, setNewPriority] = useState<'high' | 'medium' | 'low'>("medium");
+  const [newRepeat, setNewRepeat] = useState<TaskRepeat>("none");
   const [newAssignees, setNewAssignees] = useState<string[]>([]);
   const [newCategory, setNewCategory] = useState("General");
   const [newProjectId, setNewProjectId] = useState("");
@@ -238,6 +240,7 @@ export default function TaskManagerPage() {
       assignedName: assignedNameFormatted,
       dueDate: newDate,
       priority: newPriority,
+      repeat: newRepeat,
       status: 'pending',
       category: newCategory,
       projectId: newProjectId || null,
@@ -272,7 +275,7 @@ export default function TaskManagerPage() {
   };
 
   const resetForm = () => {
-    setNewTitle(""); setNewDesc(""); setNewPriority("medium"); 
+    setNewTitle(""); setNewDesc(""); setNewPriority("medium"); setNewRepeat("none");
     setNewAssignees([]); setDraftSubtasks([]); setNewProjectId("");
   };
 
@@ -869,6 +872,19 @@ export default function TaskManagerPage() {
                     </SelectContent>
                   </Select>
                 </div>
+              </div>
+              <div className="space-y-1.5 text-left">
+                <Label className="text-xs font-semibold text-slate-700">Repeat</Label>
+                <Select value={newRepeat} onValueChange={(v) => setNewRepeat(v as TaskRepeat)}>
+                  <SelectTrigger className="h-10 rounded-xl border-slate-300 bg-white shadow-xs font-medium text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="rounded-xl">
+                    {(Object.keys(TASK_REPEAT_LABELS) as TaskRepeat[]).map((k) => (
+                      <SelectItem key={k} value={k} className="text-xs">{TASK_REPEAT_LABELS[k]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-1.5 text-left">

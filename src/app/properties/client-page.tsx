@@ -1,5 +1,6 @@
 "use client";
 
+import { sanitizeExternalUrl } from "@/lib/storefront-engine";
 import { useState, useMemo, useRef, useEffect } from "react";
 import {
   Building2 as BuildingIcon,
@@ -1595,7 +1596,7 @@ export default function PropertyManagementPage() {
                             className="h-10 justify-between rounded-xl px-4 text-xs"
                           >
                             <a
-                              href={selectedProperty.videoUrl}
+                              href={sanitizeExternalUrl(selectedProperty.videoUrl) || undefined}
                               target="_blank"
                               rel="noopener noreferrer"
                             >
@@ -1613,7 +1614,7 @@ export default function PropertyManagementPage() {
                             className="h-10 justify-between rounded-xl px-4 text-xs"
                           >
                             <a
-                              href={selectedProperty.mapUrl}
+                              href={sanitizeExternalUrl(selectedProperty.mapUrl) || undefined}
                               target="_blank"
                               rel="noopener noreferrer"
                             >

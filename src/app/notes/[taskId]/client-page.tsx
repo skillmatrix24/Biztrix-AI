@@ -1,5 +1,6 @@
 "use client";
 
+import { spawnNextRecurringTask, TASK_REPEAT_LABELS, type TaskRepeat } from "@/lib/recurring-task";
 import { suggestTaskStepsAction } from "@/app/actions/ai-actions";
 import { useState, useEffect, useRef, useMemo } from "react";
 import {
@@ -162,6 +163,12 @@ export default function TaskDetailPage(props: { params: { taskId: string } }) {
   const handleUpdateField = (key: string, value: any) => {
     if (!taskRef) return;
     updateDocumentNonBlocking(taskRef, { [key]: value, lastUpdate: serverTimestamp() });
+
+    if (key === "status" && value === "completed" && task?.status !== "completed" && task?.repeat && task.repeat !== "none") {
+      spawnNextRecurringTask(firestore, businessId!, { ...task, id: taskId }, userProfile?.name || "Admin")
+        .then((next) => next && toast({ title: "Next task scheduled", description: `Repeats on ${next}.` }))
+        .catch((e) => console.error("repeat task", e));
+    }
 
     if (key === "status" && value === "completed" && business?.ownerId) {
       addDocumentNonBlocking(collection(firestore, "businesses", businessId!, "notifications"), {
@@ -591,6 +598,23 @@ export default function TaskDetailPage(props: { params: { taskId: string } }) {
                         </SelectContent>
                       </Select>
                     </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label className="text-xs font-semibold text-slate-700">Repeat</Label>
+                    <Select value={task.repeat || "none"} onValueChange={(v) => handleUpdateField("repeat", v)}>
+                      <SelectTrigger className="h-10 rounded-xl border-slate-300 text-xs font-semibold sm:max-w-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="rounded-xl">
+                        {(Object.keys(TASK_REPEAT_LABELS) as TaskRepeat[]).map((k) => (
+                          <SelectItem key={k} value={k} className="text-xs">{TASK_REPEAT_LABELS[k]}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {task.repeat && task.repeat !== "none" && (
+                      <p className="text-[11px] text-slate-500">When this task is marked done, the next one is created automatically.</p>
+                    )}
                   </div>
 
                   <div className="space-y-2.5">

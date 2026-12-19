@@ -95,12 +95,12 @@ export const individualItems: MarketplaceItem[] = [
   { 
     id: 'feat_re_catalog', 
     name: 'Asset Catalog', 
-    description: 'Technical property listings with plot specs, map coordinates & shareable pages.', 
+    description: 'Technical property listings with plot specs, Google Maps location links & shareable pages.', 
     price: '499', 
     icon: 'Building', 
     category: 'Real Estate', 
     isTrialAvailable: true, 
-    inclusions: "Plot & Building Specs (Facing/Road/Area), Interactive Map Pins, Availability Filters, Shareable Listings" 
+    inclusions: "Plot & Building Specs (Facing/Road/Area), Google Maps Location Link, Availability Filters, Shareable Listings" 
   },
   { 
     id: 'feat_scan', 

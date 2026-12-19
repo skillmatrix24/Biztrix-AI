@@ -1,5 +1,6 @@
 "use client";
 
+import { spawnNextRecurringTask } from "@/lib/recurring-task";
 import { useState, useMemo } from "react";
 import {
   Wallet,
@@ -185,6 +186,9 @@ export default function MyStaffPortalPage() {
       status: nextStatus,
       updatedAt: serverTimestamp(),
     });
+    if (nextStatus === "completed" && task.repeat && task.repeat !== "none") {
+      spawnNextRecurringTask(firestore, businessId, task, profile?.name || "Staff").catch((e) => console.error("repeat task", e));
+    }
     toast({
       title: nextStatus === "completed" ? "Task Completed" : "Task Reopened",
       description: task.title || "Task status updated.",
