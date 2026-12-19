@@ -10,6 +10,7 @@ const PUBLIC_FULLPAGE_PREFIXES = [
   "/feedback/form",
   "/feedback/track",
   "/loyalty/track",
+  "/loyalty/track-member",
   "/loyalty/join",
   "/loyalty/payment-failed",
   "/loyalty/payment-cancelled",
@@ -18,6 +19,14 @@ const PUBLIC_FULLPAGE_PREFIXES = [
   "/complaints/track",
   "/complaints/form",
   "/staff/track",
+  // Legal pages must be readable without an account (payment gateway, Meta and DPDP reviews link to them).
+  "/privacy",
+  "/terms",
+  "/cookies",
+  "/refund",
+  "/dpa",
+  "/grievance",
+  "/data-deletion",
 ];
 
 export function normalizePathname(pathname: string | null | undefined): string {

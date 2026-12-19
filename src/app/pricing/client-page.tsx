@@ -585,13 +585,13 @@ export default function PricingPage() {
                       <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
                         <Link
                           href={`/marketplace/features/${item.id}`}
-                          className="text-xs font-semibold text-slate-700 hover:text-primary transition-colors"
+                          className="text-xs font-semibold text-slate-700 hover:text-primary transition-colors py-1.5"
                         >
                           View capabilities →
                         </Link>
                         <Link
                           href="/marketplace"
-                          className="text-xs font-semibold text-primary hover:underline"
+                          className="text-xs font-semibold text-primary hover:underline py-1.5"
                         >
                           Activate in OS
                         </Link>
@@ -745,7 +745,7 @@ export default function PricingPage() {
               <span className="font-semibold text-slate-900">Biztrix</span>
               <span>· A product of Skill Matrix (Sole Proprietorship, Dhamtari, CG)</span>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1 [&_a]:py-1">
               <Link href="/privacy" className="hover:text-slate-900 transition-colors">
                 Privacy Policy
               </Link>

@@ -636,7 +636,7 @@ export function FunnelHomeClient() {
                       <div className="pt-4 mt-5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
                         <Link
                           href={item.marketplaceHref}
-                          className="text-slate-600 hover:text-slate-900 font-medium inline-flex items-center gap-1 transition-colors"
+                          className="text-slate-600 hover:text-slate-900 font-medium inline-flex items-center gap-1 py-1.5 transition-colors"
                         >
                           Marketplace Info
                         </Link>
@@ -1105,7 +1105,7 @@ export function FunnelHomeClient() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-8 text-left text-xs">
               <div className="space-y-2.5">
                 <p className="font-semibold text-slate-900">Funnel</p>
-                <ul className="space-y-2 text-slate-600">
+                <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                   <li>
                     <a href="#funnel" className="hover:text-slate-900">
                       5-Stage Flow
@@ -1126,7 +1126,7 @@ export function FunnelHomeClient() {
 
               <div className="space-y-2.5">
                 <p className="font-semibold text-slate-900">Platform</p>
-                <ul className="space-y-2 text-slate-600">
+                <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                   <li>
                     <Link href="/marketplace" className="hover:text-slate-900 font-semibold text-primary inline-flex items-center gap-1">
                       <span>Marketplace (19 Modules)</span>
@@ -1152,7 +1152,7 @@ export function FunnelHomeClient() {
 
               <div className="space-y-2.5">
                 <p className="font-semibold text-slate-900">Legal &amp; Compliance</p>
-                <ul className="space-y-2 text-slate-600">
+                <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                   <li>
                     <Link href="/privacy" className="hover:text-slate-900">
                       Privacy Policy
@@ -1193,7 +1193,7 @@ export function FunnelHomeClient() {
 
               <div className="space-y-2.5">
                 <p className="font-semibold text-slate-900">Access &amp; Contact</p>
-                <ul className="space-y-2 text-slate-600">
+                <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                   <li>
                     <Link href="/login" className="hover:text-slate-900">
                       Merchant Login

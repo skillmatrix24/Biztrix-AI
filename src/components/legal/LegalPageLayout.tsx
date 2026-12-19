@@ -122,13 +122,12 @@ export function LegalPageLayout({
                 Contents
               </p>
               <nav className="space-y-1.5 text-xs">
-                {tableOfContents.map((item, index) => (
+                {tableOfContents.map((item) => (
                   <a
                     key={item.id}
                     href={`#${item.id}`}
                     className="block text-slate-600 hover:text-slate-900 hover:bg-slate-100/80 px-2 py-1.5 rounded-md transition-colors leading-snug"
                   >
-                    <span className="text-slate-400 font-mono mr-1.5">{index + 1}.</span>
                     {item.title}
                   </a>
                 ))}
@@ -158,7 +157,7 @@ export function LegalPageLayout({
               <p className="font-bold uppercase tracking-wider text-slate-900 text-[11px]">
                 Legal & Governance
               </p>
-              <ul className="space-y-2 text-slate-600">
+              <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                 <li>
                   <Link href="/privacy" className="hover:text-slate-900 transition-colors">
                     Privacy Policy
@@ -202,7 +201,7 @@ export function LegalPageLayout({
               <p className="font-bold uppercase tracking-wider text-slate-900 text-[11px]">
                 Platform
               </p>
-              <ul className="space-y-2 text-slate-600">
+              <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                 <li>
                   <Link href="/marketplace" className="hover:text-slate-900 transition-colors font-medium text-primary">
                     Marketplace (19 Modules)
@@ -231,7 +230,7 @@ export function LegalPageLayout({
               <p className="font-bold uppercase tracking-wider text-slate-900 text-[11px]">
                 Merchant Access
               </p>
-              <ul className="space-y-2 text-slate-600">
+              <ul className="space-y-0.5 text-slate-600 [&_a]:inline-block [&_a]:py-1">
                 <li>
                   <Link href="/login" className="hover:text-slate-900 transition-colors">
                     Workspace Sign In

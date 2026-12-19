@@ -72,6 +72,10 @@ test("hasMobileBottomShell detects when BottomNav + QuickActionFAB occupy bottom
 
   assert.equal(isAuthPathname("/signup/"), true);
   assert.equal(isCustomerFacingPublicRoute("/portal/solar/abc"), true);
+  for (const path of ["/privacy", "/terms", "/refund", "/data-deletion", "/loyalty/track-member", "/loyalty/track-member/biz_1"]) {
+    assert.equal(isCustomerFacingPublicRoute(path), true, `${path} must open without login`);
+  }
+  assert.equal(isCustomerFacingPublicRoute("/loyalty/verify"), false, "merchant scanner stays behind login");
   assert.equal(isStandaloneFullPageRoute("/"), true);
   assert.equal(isStandaloneFullPageRoute("/dashboard"), false);
 });
